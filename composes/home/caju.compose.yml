@@ -17,8 +17,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
-          cpus: "0.5"
+          memory: 2G
+          cpus: "1.0"
     labels:
       traefik.enable: "true"
       traefik.docker.network: network_public_attachable
