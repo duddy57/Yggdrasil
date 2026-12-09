@@ -12,9 +12,10 @@ services:
 
   dashboard:
     image: nousresearch/hermes-agent:latest
-    command: dashboard --host 0.0.0.0 --port 9119 --no-open --insecure
+    command: dashboard --host 0.0.0.0 --port 9119 --no-open
     environment:
       - GATEWAY_HEALTH_URL=http://hermes:8642
+      - HERMES_DASHBOARD_SESSION_TOKEN=${HERMES_DASHBOARD_SESSION_TOKEN}
     volumes:
       - ./hermes:/opt/data
     depends_on:
