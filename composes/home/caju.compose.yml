@@ -14,8 +14,6 @@ services:
       - HERMES_DASHBOARD_OIDC_CLIENT_SECRET=${OIDC_SECRET}
     volumes:
       - ~/.hermes:/opt/data
-    depends_on:
-      - hermes
     deploy:
       resources:
         limits:
