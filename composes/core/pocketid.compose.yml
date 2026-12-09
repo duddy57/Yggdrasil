@@ -22,36 +22,36 @@ services:
       traefik.http.services.pocket.loadbalancer.server.port: "1411"
     networks:
       - public
-  tinyauth:
-    image: ghcr.io/steveiliop56/tinyauth:v3
-    container_name: tinyauth
-    environment:
-      - SECRET=${TINYAUTH_SECRET} # gere com: openssl rand -hex 32
-      - APP_URL=https://${TINYAUTH_HOST} # ex: https://auth.sperium.net
-      - GENERIC_CLIENT_ID=${POCKET_ID_CLIENT_ID}
-      - GENERIC_CLIENT_SECRET=${POCKET_ID_CLIENT_SECRET}
-      - GENERIC_AUTH_URL=https://${POCKET_ID_HOST}/authorize
-      - GENERIC_TOKEN_URL=https://${POCKET_ID_HOST}/api/oidc/token
-      - GENERIC_USER_URL=https://${POCKET_ID_HOST}/api/oidc/userinfo
-      - GENERIC_SCOPES=openid profile email
-      - GENERIC_NAME=Pocket ID
-      - OAUTH_AUTO_REDIRECT=generic
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: network_public_attachable
-      traefik.http.routers.tinyauth.rule: "Host(`${TINYAUTH_HOST}`)"
-      traefik.http.routers.tinyauth.entrypoints: websecure
-      traefik.http.routers.tinyauth.tls: "true"
-      traefik.http.routers.tinyauth.tls.certresolver: letsencryptresolver
-      traefik.http.routers.tinyauth.service: tinyauth
-      traefik.http.services.tinyauth.loadbalancer.server.port: "3000"
-      # Definição do middleware para proteger outros serviços (como o Hermes)
-      traefik.http.middlewares.tinyauth.forwardauth.address: "http://tinyauth:3000/api/auth/traefik"
-      traefik.http.middlewares.tinyauth.forwardauth.trustForwardHeader: "true"
-      traefik.http.middlewares.tinyauth.forwardauth.authResponseHeaders: "Remote-User,Remote-Name,Remote-Email,Remote-Groups"
-    networks:
-      - public
-    restart: unless-stopped
+# tinyauth:
+#   image: ghcr.io/steveiliop56/tinyauth:v3
+#   container_name: tinyauth
+#   environment:
+#     - SECRET=${TINYAUTH_SECRET} # gere com: openssl rand -hex 32
+#     - APP_URL=https://${TINYAUTH_HOST} # ex: https://auth.sperium.net
+#     - GENERIC_CLIENT_ID=${POCKET_ID_CLIENT_ID}
+#     - GENERIC_CLIENT_SECRET=${POCKET_ID_CLIENT_SECRET}
+#     - GENERIC_AUTH_URL=https://${POCKET_ID_HOST}/authorize
+#     - GENERIC_TOKEN_URL=https://${POCKET_ID_HOST}/api/oidc/token
+#     - GENERIC_USER_URL=https://${POCKET_ID_HOST}/api/oidc/userinfo
+#     - GENERIC_SCOPES=openid profile email
+#     - GENERIC_NAME=Pocket ID
+#     - OAUTH_AUTO_REDIRECT=generic
+#   labels:
+#     traefik.enable: "true"
+#     traefik.docker.network: network_public_attachable
+#     traefik.http.routers.tinyauth.rule: "Host(`${TINYAUTH_HOST}`)"
+#     traefik.http.routers.tinyauth.entrypoints: websecure
+#     traefik.http.routers.tinyauth.tls: "true"
+#     traefik.http.routers.tinyauth.tls.certresolver: letsencryptresolver
+#     traefik.http.routers.tinyauth.service: tinyauth
+#     traefik.http.services.tinyauth.loadbalancer.server.port: "3000"
+#     # Definição do middleware para proteger outros serviços (como o Hermes)
+#     traefik.http.middlewares.tinyauth.forwardauth.address: "http://tinyauth:3000/api/auth/traefik"
+#     traefik.http.middlewares.tinyauth.forwardauth.trustForwardHeader: "true"
+#     traefik.http.middlewares.tinyauth.forwardauth.authResponseHeaders: "Remote-User,Remote-Name,Remote-Email,Remote-Groups"
+#   networks:
+#     - public
+#   restart: unless-stopped
 
 networks:
   public:

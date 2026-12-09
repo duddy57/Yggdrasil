@@ -16,6 +16,11 @@ services:
     environment:
       - GATEWAY_HEALTH_URL=http://hermes:8642
       - HERMES_DASHBOARD_SESSION_TOKEN=${HERMES_DASHBOARD_SESSION_TOKEN}
+      - HERMES_DASHBOARD_PUBLIC_URL=https://${HERMES_HOST}
+      - HERMES_DASHBOARD_OIDC_ISSUER=https://{OICD_HOST}
+      - HERMES_DASHBOARD_OIDC_CLIENT_ID={OIDC_ID}
+      - HERMES_DASHBOARD_OIDC_SCOPES=openid profile email
+      - HERMES_DASHBOARD_OIDC_CLIENT_SECRET={OIDC_SECRET}
     volumes:
       - ./hermes:/opt/data
     depends_on:
@@ -34,7 +39,6 @@ services:
       traefik.http.routers.hermesd.tls.certresolver: letsencryptresolver
       traefik.http.routers.hermesd.service: hermesd
       traefik.http.services.hermesd.loadbalancer.server.port: "9119"
-      traefik.http.routers.hermesd.middlewares: tinyauth@docker
     networks:
       - public
       - internal
