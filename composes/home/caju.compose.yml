@@ -1,0 +1,48 @@
+services:
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    command: gateway run
+    volumes:
+      - ./hermes:/opt/data
+    networks:
+      - internal
+    expose:
+      - "8642"
+    restart: unless-stopped
+
+  dashboard:
+    image: nousresearch/hermes-agent:latest
+    command: dashboard --host 0.0.0.0 --port 9119 --no-open --insecure
+    environment:
+      - GATEWAY_HEALTH_URL=http://hermes:8642
+    volumes:
+      - ./hermes:/opt/data
+    depends_on:
+      - hermes
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: network_public_attachable
+      traefik.http.routers.hermesd.rule: "Host(`${HERMES_HOST}`)"
+      traefik.http.routers.hermesd.entrypoints: websecure
+      traefik.http.routers.hermesd.tls: "true"
+      traefik.http.routers.hermesd.tls.certresolver: letsencryptresolver
+      traefik.http.routers.hermesd.service: hermesd
+      traefik.http.services.hermesd.loadbalancer.server.port: "9119"
+      traefik.http.routers.hermesd.middlewares: tinyauth@docker
+    networks:
+      - public
+      - internal
+    restart: unless-stopped
+
+
+networks:
+  internal:
+    driver: bridge
+  public:
+    external: true
+    name: network_public_attachable
