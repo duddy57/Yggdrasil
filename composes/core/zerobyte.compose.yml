@@ -1,0 +1,34 @@
+name: zerobyte
+
+services:
+  zerobyte:
+    image: ghcr.io/nicotsx/zerobyte:v0.46.0
+    restart: unless-stopped
+    ports:
+      - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:4096:4096"
+    environment:
+      BASE_URL: "http://${ASGARD_NETBIRD_IP}:4096"
+      APP_SECRET: ${ZEROBYTE_APP_SECRET:?Set ZEROBYTE_APP_SECRET}
+      TZ: America/Sao_Paulo
+    volumes:
+      - zerobyte-data:/var/lib/zerobyte
+      - zerobyte-restore:/restores
+      - komodo-backups:/sources/komodo-backups:ro
+      - komodo-keys:/sources/komodo-keys:ro
+    cpus: 1.0
+    mem_limit: 2g
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  zerobyte-data:
+  zerobyte-restore:
+  komodo-backups:
+    external: true
+    name: komodo-bootstrap_backups
+  komodo-keys:
+    external: true
+    name: komodo-bootstrap_keys
