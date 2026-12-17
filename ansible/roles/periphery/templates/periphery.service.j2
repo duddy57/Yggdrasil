@@ -1,0 +1,13 @@
+[Unit]
+Description=Agent to connect with Komodo Core
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment="HOME=/root"
+ExecStart=/bin/sh -lc "/usr/local/bin/periphery --config-path {{ periphery_root_directory }}/periphery.config.toml"
+Restart=on-failure
+TimeoutStartSec=0
+
+[Install]
+WantedBy=default.target

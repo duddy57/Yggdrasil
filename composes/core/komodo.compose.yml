@@ -1,0 +1,53 @@
+services:
+  mongo:
+    image: mongo:7.0
+    command: --quiet --wiredTigerCacheSizeGB 0.25
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${KOMODO_DATABASE_USERNAME:?Set KOMODO_DATABASE_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${KOMODO_DATABASE_PASSWORD:?Set KOMODO_DATABASE_PASSWORD}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    labels:
+      komodo.skip: ""
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    networks:
+      - database
+
+  core:
+    image: ghcr.io/moghtech/komodo-core:2.3
+    init: true
+    env_file:
+      - ./compose.env
+    environment:
+      KOMODO_DATABASE_ADDRESS: mongo:27017
+      TZ: America/Sao_Paulo
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:9120:9120"
+    volumes:
+      - keys:/config/keys
+      - backups:/backups
+    networks:
+      - database
+      - outbound
+
+volumes:
+  mongo-data:
+  mongo-config:
+  keys:
+  backups:
+networks:
+  database:
+    driver: bridge
+    internal: true
+  outbound:
+    driver: bridge

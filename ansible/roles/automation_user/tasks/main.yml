@@ -1,0 +1,157 @@
+---
+- name: Validar dados da conta de automação
+  ansible.builtin.assert:
+    that:
+      - automation_user_name is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - automation_user_public_key | length > 0
+      - >-
+        automation_user_public_key is match(
+        '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) \S+'
+        )
+    fail_msg: Informe um nome de usuário Linux válido e uma chave pública SSH não vazia.
+  no_log: true
+
+- name: Instalar sudo e openssl quando necessário
+  ansible.builtin.package:
+    name:
+      - sudo
+      - openssl
+    state: present
+
+- name: Criar grupo da conta de automação
+  ansible.builtin.group:
+    name: "{{ automation_user_name }}"
+    state: present
+    system: false
+
+- name: Criar conta de automação
+  ansible.builtin.user:
+    name: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    home: "/home/{{ automation_user_name }}"
+    create_home: true
+    shell: /bin/bash
+    system: false
+    state: present
+
+- name: Consultar status da senha da conta de automação
+  ansible.builtin.command:
+    argv:
+      - passwd
+      - -S
+      - "{{ automation_user_name }}"
+  register: automation_user_password_status
+  changed_when: false
+  no_log: true
+
+- name: Gerar hash SHA-512 de senha aleatória para a conta de automação
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - passwd
+      - -6
+      - -stdin
+    stdin: "{{ lookup('ansible.builtin.password', '/dev/null', length=64, chars='ascii_letters,digits,punctuation') }}"
+  register: automation_user_password_crypt
+  changed_when: false
+  when:
+    - automation_user_password_status.stdout.split() | length > 1
+    - automation_user_password_status.stdout.split()[1] == 'L'
+  no_log: true
+
+- name: Definir senha aleatória e desbloquear conta de automação
+  ansible.builtin.user:
+    name: "{{ automation_user_name }}"
+    password: "{{ automation_user_password_crypt.stdout }}"
+    password_lock: false
+    state: present
+  when:
+    - automation_user_password_status.stdout.split() | length > 1
+    - automation_user_password_status.stdout.split()[1] == 'L'
+  no_log: true
+
+- name: Criar diretório SSH da conta de automação
+  ansible.builtin.file:
+    path: "/home/{{ automation_user_name }}/.ssh"
+    state: directory
+    owner: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    mode: "0700"
+
+- name: Instalar chave pública da conta de automação
+  ansible.posix.authorized_key:
+    user: "{{ automation_user_name }}"
+    key: "{{ automation_user_public_key }}"
+    path: "/home/{{ automation_user_name }}/.ssh/authorized_keys"
+    state: present
+    exclusive: true
+    manage_dir: false
+  no_log: true
+
+- name: Configurar sudo sem senha para a conta de automação
+  ansible.builtin.copy:
+    content: "{{ automation_user_name }} ALL=(ALL) NOPASSWD: ALL\n"
+    dest: "/etc/sudoers.d/{{ automation_user_name }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Garantir diretório de configuração modular do OpenSSH
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir diretiva Include para sshd_config.d no sshd_config principal
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\b'
+    line: Include /etc/ssh/sshd_config.d/*.conf
+    insertbefore: BOF
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Recarregar serviço SSH
+
+- name: Remover bloco Match legado do final do sshd_config principal quando existir
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ANSIBLE AUTOMATION USER {{ automation_user_name }}"
+    state: absent
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Recarregar serviço SSH
+
+- name: Configurar drop-in SSH desativando senha para a conta de automação
+  ansible.builtin.copy:
+    content: |
+      Match User {{ automation_user_name }}
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+      Match all
+    dest: "/etc/ssh/sshd_config.d/90-automation-{{ automation_user_name }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recarregar serviço SSH
+
+- name: Validar configuração consolidada do daemon SSH
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sshd
+      - -t
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Testar sudo não interativo como conta de automação
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ automation_user_name }}"
+      - "--"
+      - sudo
+      - -n
+      - "true"
+  changed_when: false
+  check_mode: false

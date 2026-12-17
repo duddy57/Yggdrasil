@@ -1,0 +1,6 @@
+---
+# Ponto de entrada agregado seguro: apenas consulta de estado. A inicialização
+# cria a identidade do cluster, portanto a entrada de novos nós deve ocorrer em
+# etapa revisada separadamente com swarm_expected_cluster_id explícito.
+- name: Inspecionar estado do cluster Swarm
+  ansible.builtin.import_playbook: swarm/status.yml

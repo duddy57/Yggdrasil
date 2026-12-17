@@ -1,0 +1,47 @@
+.env
+**/compose.env
+**/lgtp.env
+tmp/
+
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+
+
+## Ansible
+.ansible/
+.ssh/
+.vault_pass
+.venv/
+__pycache__/
+*.py[cod]
+.slim/deepwork/
+logs/
+inventory/.*.lock
+inventory/onboarding.generated.yml
+inventory/group_vars/onboarding/vault.yml
+inventory/vault/*.yml
+
+## Composes(DEV)
+homeserver.*
+forgejo.compose.yml
+pocketid.compose.yml
+runner.compose.yml
+
+home/
+prod/
+
+backup.compose.yml
+.compose.yml
+runner.compose.yml
+infisical.*
+matrix.compose.yml
+minio.*
+n8n*
+postgres.*
+redis*

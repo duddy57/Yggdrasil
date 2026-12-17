@@ -1,0 +1,10 @@
+---
+# Acesso privado NetBird, incluindo SSH e comunicações Docker/Swarm.
+# NetBird aplica suas próprias ACLs separadamente (tabela nft ip netbird).
+# wg0 é legado opcional; ausência da interface não abre portas públicas.
+firewall_ipv4_vpn_interfaces:
+  - wt0
+  - wg0
+firewall_docker_ipv4_vpn_interfaces:
+  - wt0
+  - wg0

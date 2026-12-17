@@ -1,0 +1,227 @@
+---
+# Este arquivo de tasks só é alcançado a partir do playbook destrutivo dedicado.
+# Nunca edita inventário e todas as mutações são delegadas ao manager controlador
+# explicitamente selecionado ou ao nó alvo validado.
+
+- name: Exigir confirmações destrutivas explícitas
+  ansible.builtin.assert:
+    that:
+      - swarm_confirm_remove | bool
+      - swarm_allow_destructive_changes | bool
+      - swarm_decommission_mode in ['graceful', 'force']
+      - swarm_decommission_expected_cluster_id is match('^[A-Za-z0-9_-]{1,128}$')
+      - swarm_decommission_expected_node_id is match('^[A-Za-z0-9+/=_-]{1,128}$')
+      - swarm_remove_confirmation == 'REMOVE:' ~ swarm_decommission_target ~ ':' ~ swarm_decommission_expected_node_id
+    fail_msg: >-
+      Alterações destrutivas no Swarm exigem ambas as confirmações booleanas e o
+      token exato vinculado ao alvo REMOVE:<host>:<NodeID>.
+  no_log: true
+
+- name: Exigir ciência explícita de perda de dados no modo force
+  ansible.builtin.assert:
+    that:
+      - swarm_force_data_loss_ack | bool
+      - swarm_force_data_loss_confirmation == 'FORCE-DATA-LOSS:' ~ swarm_decommission_target ~ ':' ~ swarm_decommission_expected_node_id
+    fail_msg: A remoção forçada exige confirmação adicional explícita de perda de dados.
+  when: swarm_decommission_mode == 'force'
+  no_log: true
+
+- name: Validar que o alvo pertence ao Swarm e não é o manager de bootstrap
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == swarm_decommission_target
+      - inventory_hostname in groups['swarm']
+      - inventory_hostname not in (groups[swarm_bootstrap_group] | default([]))
+      - inventory_hostname in groups[swarm_manager_group] or inventory_hostname in groups[swarm_worker_group]
+    fail_msg: >-
+      Apenas um host não-bootstrap pertencente a swarm_managers ou swarm_workers
+      pode ser descomissionado; o manager de bootstrap é permanentemente protegido.
+
+- name: Validar manager controlador distinto do alvo
+  ansible.builtin.assert:
+    that:
+      - swarm_decommission_controller | default('') | length > 0
+      - swarm_decommission_controller != swarm_decommission_target
+      - swarm_decommission_controller in groups[swarm_manager_group]
+    fail_msg: É obrigatório ter um manager controlador distinto do alvo para o descomissionamento.
+
+- name: Ler identidade local do alvo antes da remoção graceful
+  community.docker.docker_swarm_info:
+    verbose_output: true
+    nodes: false
+    services: false
+    tasks: false
+  register: swarm_target_status
+  changed_when: false
+  no_log: true
+  when: swarm_decommission_mode == 'graceful'
+
+- name: Validar NodeID local do alvo antes da remoção graceful
+  ansible.builtin.assert:
+    that:
+      - swarm_target_status.swarm_facts.LocalNodeState | default('') == 'active'
+      - swarm_target_status.swarm_facts.NodeID | default('') == swarm_decommission_expected_node_id
+    fail_msg: O estado local do Swarm ou o NodeID não corresponde ao alvo solicitado.
+  when: swarm_decommission_mode == 'graceful'
+  no_log: true
+
+- name: Consultar inventário de nós do cluster a partir do controlador
+  community.docker.docker_swarm_info:
+    verbose_output: true
+    nodes: true
+    services: false
+    tasks: false
+  delegate_to: "{{ swarm_decommission_controller }}"
+  register: swarm_controller_status
+  changed_when: false
+  no_log: true
+
+- name: Validar identidade do cluster no controlador
+  ansible.builtin.assert:
+    that:
+      - swarm_controller_status.swarm_facts.LocalNodeState | default('') == 'active'
+      - swarm_controller_status.swarm_facts.ControlAvailable | default(false) | bool
+      - swarm_controller_status.swarm_facts.Cluster.ID | default('') == swarm_decommission_expected_cluster_id
+    fail_msg: O controlador não está ativo como manager no cluster esperado.
+  no_log: true
+
+- name: Selecionar exatamente o nó alvo nos fatos do controlador
+  ansible.builtin.set_fact:
+    swarm_target_nodes: >-
+      {{ swarm_controller_status.nodes | default([])
+         | selectattr('ID', 'equalto', swarm_decommission_expected_node_id)
+         | list }}
+  no_log: true
+
+- name: Exigir correspondência única de hostname e NodeID no controlador
+  ansible.builtin.assert:
+    that:
+      - swarm_target_nodes | length == 1
+      - swarm_target_nodes[0].ID == swarm_decommission_expected_node_id
+      - swarm_target_nodes[0].Description.Hostname == swarm_decommission_target
+      - swarm_target_nodes[0].Spec.Role in ['manager', 'worker']
+    fail_msg: >-
+      O controlador não identificou exatamente um nó correspondente ao hostname
+      e ao NodeID solicitados.
+  no_log: true
+
+- name: Calcular quorum restante de managers após a remoção
+  ansible.builtin.set_fact:
+    swarm_manager_nodes: >-
+      {{ swarm_controller_status.nodes | default([])
+         | selectattr('Spec.Role', 'equalto', 'manager')
+         | rejectattr('ID', 'equalto', swarm_decommission_expected_node_id)
+         | list }}
+    swarm_reachable_manager_nodes: >-
+      {{ swarm_controller_status.nodes | default([])
+         | selectattr('Spec.Role', 'equalto', 'manager')
+         | rejectattr('ID', 'equalto', swarm_decommission_expected_node_id)
+         | selectattr('ManagerStatus.Reachability', 'defined')
+         | selectattr('ManagerStatus.Reachability', 'in', ['reachable', 'Reachable'])
+         | list }}
+  no_log: true
+
+- name: Validar quorum padrão de managers após a remoção
+  ansible.builtin.assert:
+    that:
+      - swarm_target_nodes[0].Spec.Role != 'manager'
+        or (swarm_manager_nodes | length >= 3 and swarm_reachable_manager_nodes | length >= (((swarm_manager_nodes | length) // 2) + 1))
+      - swarm_target_nodes[0].Spec.Role != 'manager'
+        or swarm_reachable_manager_nodes | length >= 1
+    fail_msg: >-
+      A remoção deste manager violaria a política padrão de três managers ou o
+      quorum Raft. Habilite os controles explícitos de quorum reduzido apenas após revisão.
+  when: not (swarm_allow_single_manager | bool)
+  no_log: true
+
+- name: Validar exceção explícita de quorum reduzido de managers
+  ansible.builtin.assert:
+    that:
+      - swarm_target_nodes[0].Spec.Role != 'manager'
+        or swarm_manager_nodes | length >= 1
+      - swarm_target_nodes[0].Spec.Role != 'manager'
+        or swarm_reachable_manager_nodes | length >= (((swarm_manager_nodes | length) // 2) + 1)
+      - swarm_target_nodes[0].Spec.Role != 'manager'
+        or swarm_reachable_manager_nodes | length >= 1
+      - swarm_single_manager_ack == 'ALLOW-SINGLE-MANAGER:' ~ swarm_decommission_expected_node_id
+    fail_msg: A redução do quorum de managers exige confirmação explícita vinculada ao NodeID.
+  when: swarm_allow_single_manager | bool
+  no_log: true
+
+- name: Drenar cargas do alvo antes da remoção graceful
+  community.docker.docker_node:
+    hostname: "{{ swarm_decommission_expected_node_id }}"
+    availability: drain
+  delegate_to: "{{ swarm_decommission_controller }}"
+  when: swarm_decommission_mode == 'graceful'
+
+- name: Aguardar evacuação das tarefas do NodeID validado
+  community.docker.docker_swarm_info:
+    tasks: true
+    tasks_filters:
+      node: "{{ swarm_decommission_expected_node_id }}"
+    verbose_output: true
+  delegate_to: "{{ swarm_decommission_controller }}"
+  register: swarm_target_tasks
+  changed_when: false
+  retries: "{{ swarm_decommission_drain_retries | int }}"
+  delay: "{{ swarm_decommission_drain_delay | int }}"
+  until:
+    - >-
+      (swarm_target_tasks.tasks | default([])
+       | selectattr('Status.State', 'in',
+                    ['new', 'pending', 'assigned', 'accepted', 'preparing',
+                     'ready', 'starting', 'running'])
+       | list | length) == 0
+  no_log: true
+  when: swarm_decommission_mode == 'graceful'
+
+- name: Rebaixar manager a worker no controlador antes da remoção
+  community.docker.docker_node:
+    hostname: "{{ swarm_decommission_expected_node_id }}"
+    role: worker
+  delegate_to: "{{ swarm_decommission_controller }}"
+  when: swarm_target_nodes[0].Spec.Role == 'manager'
+
+- name: Executar saída graceful do Swarm no nó alvo
+  community.docker.docker_swarm:
+    state: absent
+  when: swarm_decommission_mode == 'graceful'
+  no_log: true
+
+- name: Remover registro do nó no controlador após saída graceful
+  community.docker.docker_swarm:
+    state: remove
+    node_id: "{{ swarm_decommission_expected_node_id }}"
+    force: true
+  delegate_to: "{{ swarm_decommission_controller }}"
+  when: swarm_decommission_mode == 'graceful'
+
+- name: Remover forçadamente o registro do nó alvo no controlador
+  community.docker.docker_swarm:
+    state: remove
+    node_id: "{{ swarm_decommission_expected_node_id }}"
+    force: true
+  delegate_to: "{{ swarm_decommission_controller }}"
+  when: swarm_decommission_mode == 'force'
+
+- name: Verificar identidade do cluster e ausência do alvo após a remoção
+  community.docker.docker_swarm_info:
+    verbose_output: true
+    nodes: true
+    services: false
+    tasks: false
+  delegate_to: "{{ swarm_decommission_controller }}"
+  register: swarm_controller_status_after
+  changed_when: false
+  no_log: true
+
+- name: Confirmar remoção do alvo sem alteração da identidade do cluster
+  ansible.builtin.assert:
+    that:
+      - swarm_controller_status_after.swarm_facts.Cluster.ID | default('') == swarm_decommission_expected_cluster_id
+      - (swarm_controller_status_after.nodes | default([])
+         | selectattr('ID', 'equalto', swarm_decommission_expected_node_id)
+         | list | length) == 0
+    fail_msg: O alvo continua presente no cluster ou a identidade do cluster foi alterada após a remoção.
+  no_log: true

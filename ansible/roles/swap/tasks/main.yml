@@ -1,0 +1,125 @@
+---
+- name: Obter informações do filesystem raiz
+  ansible.builtin.set_fact:
+    swap_root_mount: "{{ ansible_mounts | selectattr('mount', 'equalto', '/') | list | first | default({}) }}"
+
+- name: Verificar filesystem suportado e espaço disponível antes de criar swap
+  ansible.builtin.assert:
+    that:
+      - swap_root_mount.fstype | default('') in ['ext4', 'xfs']
+      - swap_root_mount.size_available is defined
+    fail_msg: "Swap requer filesystem raiz ext4/xfs e fatos de espaço livre disponíveis."
+
+- name: Verificar arquivo de swap existente sem seguir symlinks
+  ansible.builtin.stat:
+    path: /swapfile
+    follow: false
+    get_checksum: false
+  register: swap_file
+
+- name: Recusar arquivo de swap existente incompatível
+  ansible.builtin.assert:
+    that:
+      - swap_file.stat.isreg | default(false)
+      - swap_file.stat.size | int == 3221225472
+    fail_msg: "/swapfile já existe, mas não é um arquivo regular de 3 GiB; não será alterado."
+  when: swap_file.stat.exists
+
+- name: Verificar assinatura de swap do arquivo existente
+  ansible.builtin.command:
+    argv:
+      - blkid
+      - -p
+      - -o
+      - value
+      - -s
+      - TYPE
+      - /swapfile
+  register: swap_signature
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: swap_file.stat.exists and swap_file.stat.isreg | default(false) and swap_file.stat.size | int == 3221225472
+
+- name: Recusar arquivo existente sem assinatura de swap
+  ansible.builtin.assert:
+    that:
+      - swap_signature.rc == 0
+      - swap_signature.stdout | trim == 'swap'
+    fail_msg: "/swapfile existente não possui assinatura swap válida; não será formatado ou truncado."
+  when: swap_file.stat.exists and swap_file.stat.isreg | default(false) and swap_file.stat.size | int == 3221225472
+
+- name: Exigir 4 GiB livres antes de alocar o arquivo
+  ansible.builtin.assert:
+    that:
+      - swap_root_mount.size_available | int >= 4294967296
+    fail_msg: "Menos de 4 GiB disponíveis no filesystem raiz; swap não será criado."
+  when: not swap_file.stat.exists
+
+- name: Criar e assinar swap atomicamente, sem substituir arquivo existente
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    tmp="$(mktemp /swapfile.XXXXXXXX)"
+    trap 'rm -f "$tmp"' EXIT
+    fallocate -l 3221225472 "$tmp"
+    chmod 0600 "$tmp"
+    mkswap "$tmp" >/dev/null
+    ln "$tmp" /swapfile
+  args:
+    executable: /bin/sh
+  changed_when: true
+  when: not swap_file.stat.exists and not ansible_check_mode
+
+- name: Mostrar intenção de criar swap sem alocar no modo de verificação
+  ansible.builtin.debug:
+    msg: "Criaria /swapfile de 3 GiB com assinatura swap, sem alocar espaço em check mode."
+  when: not swap_file.stat.exists and ansible_check_mode
+
+- name: Garantir dono e permissões seguros do arquivo existente ou criado
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+    follow: false
+  when: swap_file.stat.exists or not ansible_check_mode
+
+- name: Ler fstab para manter somente uma entrada do swapfile
+  ansible.builtin.slurp:
+    src: /etc/fstab
+  register: swap_fstab
+
+- name: Normalizar entrada de swap no fstab sem duplicatas
+  ansible.builtin.copy:
+    dest: /etc/fstab
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    content: >-
+      {{ (swap_fstab.content | b64decode | regex_replace('(?m)^[ \t]*/swapfile[ \t]+[^\n]*(?:\n|$)', '')).rstrip('\n') ~ '\n/swapfile none swap sw 0 0\n' }}
+
+- name: Consultar swaps ativos
+  ansible.builtin.slurp:
+    src: /proc/swaps
+  register: swap_active
+
+- name: Ativar swap somente quando ainda não estiver ativo
+  ansible.builtin.command:
+    argv:
+      - swapon
+      - /swapfile
+  changed_when: true
+  when: >-
+    not ansible_check_mode
+    and not (swap_active.content | b64decode is search('(?m)^/swapfile[ \t]'))
+
+- name: Persistir e aplicar swappiness moderado
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "10"
+    state: present
+    sysctl_file: /etc/sysctl.d/90-swap.conf
+    sysctl_set: true
+    reload: false

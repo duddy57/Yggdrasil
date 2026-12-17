@@ -1,0 +1,117 @@
+---
+- name: Verificar existência do binário e da configuração do Periphery
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/local/bin/periphery
+    - "{{ periphery_root_directory }}/periphery.config.toml"
+  register: periphery_install_stats
+
+- name: Definir estado inicial dos artefatos do Periphery
+  ansible.builtin.set_fact:
+    periphery_bin_exists: "{{ periphery_install_stats.results[0].stat.exists }}"
+    periphery_cfg_exists: "{{ periphery_install_stats.results[1].stat.exists }}"
+
+- name: Carregar e validar credenciais quando a configuração inicial precisar ser criada
+  ansible.builtin.include_tasks: credentials.yml
+  when: not periphery_cfg_exists
+
+- name: Instalar dependências de sistema necessárias em Debian/Ubuntu
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_facts.os_family == "Debian"
+
+- name: Garantir diretório raiz do Komodo Periphery com permissão restrita
+  ansible.builtin.file:
+    path: "{{ periphery_root_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Instalar binário verificado do Periphery quando ausente
+  ansible.builtin.include_tasks: binary.yml
+  when: not periphery_bin_exists
+
+- name: Renderizar configuração inicial do Periphery com permissão 0600
+  ansible.builtin.template:
+    src: periphery.config.toml.j2
+    dest: "{{ periphery_root_directory }}/periphery.config.toml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: not periphery_cfg_exists
+
+- name: Impor permissão restrita 0600 na configuração existente do Periphery
+  ansible.builtin.file:
+    path: "{{ periphery_root_directory }}/periphery.config.toml"
+    owner: root
+    group: root
+    mode: "0600"
+  when: periphery_cfg_exists
+
+- name: Garantir unidade systemd do Periphery
+  ansible.builtin.template:
+    src: periphery.service.j2
+    dest: /etc/systemd/system/periphery.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Habilitar e iniciar serviço Periphery
+  ansible.builtin.systemd_service:
+    name: periphery
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Atualizar estado dos serviços
+  ansible.builtin.service_facts:
+  when: not ansible_check_mode
+
+- name: Confirmar que o serviço Periphery está em execução
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services['periphery.service'] is defined
+      - ansible_facts.services['periphery.service'].state == 'running'
+    fail_msg: O serviço Periphery não está em execução após a instalação.
+    success_msg: O serviço Periphery está em execução.
+  when: not ansible_check_mode
+
+- name: Validar identidade local do Periphery
+  when:
+    - not ansible_check_mode
+    - ansible_facts.services['periphery.service'] is defined
+  block:
+    - name: Ler configuração do Periphery
+      ansible.builtin.slurp:
+        src: "{{ periphery_root_directory }}/periphery.config.toml"
+      register: periphery_config_raw
+      no_log: true
+
+    - name: Decodificar configuração do Periphery
+      ansible.builtin.set_fact:
+        periphery_config_decoded: "{{ periphery_config_raw.content | b64decode }}"
+      no_log: true
+
+    - name: Extrair connect_as da configuração TOML
+      ansible.builtin.set_fact:
+        periphery_connect_as: "{{ periphery_config_decoded | regex_findall('(?m)^connect_as\\s*=\\s*\\x22([^\\x22]*)\\x22') | join('') }}"
+
+    - name: Confirmar que connect_as corresponde ao hostname
+      ansible.builtin.assert:
+        that:
+          - periphery_connect_as | length > 0
+          - periphery_connect_as == ansible_hostname
+        fail_msg: >-
+          A identidade do Periphery está desatualizada! O connect_as da configuração é '{{ periphery_connect_as }}',
+          mas o hostname atual é '{{ ansible_hostname }}'. Execute o playbook de re-onboarding:
+          ansible-playbook playbooks/periphery.yml -e periphery_operation=reonboard
+          -e komodo_confirm_reonboarding=true --ask-vault-pass

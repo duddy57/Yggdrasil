@@ -1,0 +1,5 @@
+---
+# Endpoint WebSocket do Komodo Core e destino do preflight pela VPN NetBird.
+periphery_core_address: "ws://100.113.21.1:9120"
+periphery_core_host: "100.113.21.1"
+periphery_core_port: 9120

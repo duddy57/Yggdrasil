@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Remove somente hooks ASTERI; nunca limpa cadeias Docker/NetBird.
+# Quando chamado pelo timer de rollback, restaura políticas INPUT anteriores.
+restore_policies=0
+previous_ipv4=""
+previous_ipv6=""
+
+if (( $# > 0 )); then
+  if (( $# != 2 )) || [[ "$1" != "--restore-input-policies" ]]; then
+    echo "Uso: rollback.sh [--restore-input-policies /run/arquivo]" >&2
+    exit 2
+  fi
+  snapshot="$2"
+  if [[ ! -f "$snapshot" ]]; then
+    echo "ERRO: snapshot de INPUT ausente: $snapshot" >&2
+    exit 1
+  fi
+  previous_ipv4="$(sed -n 's/^IPv4=//p' "$snapshot")"
+  previous_ipv6="$(sed -n 's/^IPv6=//p' "$snapshot")"
+  if [[ ! "$previous_ipv4" =~ ^(ACCEPT|DROP)$ ]] ||
+     [[ ! "$previous_ipv6" =~ ^(ACCEPT|DROP)$ ]]; then
+    echo "ERRO: snapshot de INPUT inválido" >&2
+    exit 1
+  fi
+  restore_policies=1
+fi
+
+for tool in iptables ip6tables; do
+  for chain in ASTERI-IN-A ASTERI-IN-B; do
+    while "$tool" -w 5 -C INPUT -j "$chain" 2>/dev/null; do
+      "$tool" -w 5 -D INPUT -j "$chain"
+    done
+  done
+  if "$tool" -w 5 -S DOCKER-USER >/dev/null 2>&1; then
+    for chain in ASTERI-D-A ASTERI-D-B; do
+      while "$tool" -w 5 -C DOCKER-USER -j "$chain" 2>/dev/null; do
+        "$tool" -w 5 -D DOCKER-USER -j "$chain"
+      done
+    done
+  fi
+
+  # Restaura a política somente DEPOIS de remover os hooks ASTERI.
+  # Sem snapshot (execução manual), a política INPUT não é alterada.
+  if (( restore_policies )); then
+    if [[ "$tool" == "iptables" ]]; then
+      "$tool" -w 5 -P INPUT "$previous_ipv4"
+    else
+      "$tool" -w 5 -P INPUT "$previous_ipv6"
+    fi
+  fi
+done
+
+if (( restore_policies )); then
+  echo "Hooks ASTERI removidos; políticas INPUT anteriores restauradas."
+else
+  echo "Hooks ASTERI removidos; políticas INPUT inalteradas."
+fi

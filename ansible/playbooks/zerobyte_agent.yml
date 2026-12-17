@@ -1,0 +1,40 @@
+---
+- name: Preparar inscrição automática opcional dos agentes
+  hosts: periphery
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  tasks:
+    - name: Solicitar sessão administrativa temporária do Zerobyte
+      ansible.builtin.pause:
+        prompt: "Cole apenas o valor do cabeçalho Cookie da sessão do Zerobyte (não envie ao chat)"
+        echo: false
+      register: zerobyte_agent_session_prompt
+      no_log: true
+      run_once: true
+      when:
+        - zerobyte_agent_auto_enroll | default(false) | bool
+        - not ansible_check_mode
+
+    - name: Guardar sessão apenas em memória no controlador Ansible
+      ansible.builtin.set_fact:
+        zerobyte_agent_session_cookie: "{{ zerobyte_agent_session_prompt.user_input | trim }}"
+        cacheable: false
+      delegate_to: localhost
+      delegate_facts: true
+      no_log: true
+      run_once: true
+      when:
+        - zerobyte_agent_auto_enroll | default(false) | bool
+        - not ansible_check_mode
+
+- name: Instalar agentes Zerobyte nos servidores do homelab
+  hosts: periphery
+  become: true
+  gather_facts: true
+  serial: 1
+  vars:
+    ansible_ssh_timeout: 45
+  any_errors_fatal: true
+  roles:
+    - role: zerobyte_agent

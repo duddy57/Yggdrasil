@@ -1,0 +1,291 @@
+---
+- name: Validar variáveis do onboarding NetBird
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname is match('^[a-z][a-z0-9-]{0,63}$')
+      - >-
+        (netbird_expected_fqdn | default('')) is match(
+        '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+        )
+      - >-
+        (netbird_approved_hostname_domain | default('')) is match(
+        '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+        )
+      - (netbird_expected_fqdn | lower).split('.')[0] == (inventory_hostname | lower)
+      - ((netbird_expected_fqdn | lower).split('.')[1:] | join('.')) == (netbird_approved_hostname_domain | lower)
+      - >-
+        netbird_management_url | default('') | length == 0
+        or netbird_management_url is match('^https://[^\s]+$')
+        or (
+          netbird_allow_insecure_management_url | default(false) | bool
+          and netbird_management_url is match('^http://[^\s]+$')
+        )
+    fail_msg: Variáveis do onboarding NetBird inválidas.
+  no_log: true
+
+- name: Instalar dependências APT do NetBird
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - gnupg
+    state: present
+    update_cache: true
+  when: not ansible_check_mode
+
+- name: Criar diretório de keyrings APT
+  ansible.builtin.file:
+    path: /usr/share/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Verificar existência do keyring APT do NetBird
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/netbird-archive-keyring.gpg
+  register: netbird_keyring_stat
+  when: not ansible_check_mode
+
+- name: Instalar chave GPG oficial do NetBird usando arquivo temporário privado
+  when:
+    - not ansible_check_mode
+    - not netbird_keyring_stat.stat.exists
+  block:
+    - name: Criar arquivo temporário privado para chave GPG do NetBird
+      ansible.builtin.tempfile:
+        path: /root
+        state: file
+        prefix: .netbird-gpg.
+      register: netbird_gpg_tmp
+
+    - name: Baixar chave pública oficial do repositório NetBird
+      ansible.builtin.get_url:
+        url: https://pkgs.netbird.io/debian/public.key
+        dest: "{{ netbird_gpg_tmp.path }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Converter chave pública para keyring APT
+      ansible.builtin.command:
+        argv:
+          - gpg
+          - --dearmor
+          - --yes
+          - --output
+          - /usr/share/keyrings/netbird-archive-keyring.gpg
+          - "{{ netbird_gpg_tmp.path }}"
+      args:
+        creates: /usr/share/keyrings/netbird-archive-keyring.gpg
+  always:
+    - name: Remover arquivo temporário privado da chave GPG
+      ansible.builtin.file:
+        path: "{{ netbird_gpg_tmp.path }}"
+        state: absent
+      when: netbird_gpg_tmp.path is defined
+
+- name: Remover arquivo APT legado netbird.list quando presente
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/netbird.list
+    state: absent
+  when: not ansible_check_mode
+
+- name: Configurar repositório APT oficial do NetBird (deb822)
+  ansible.builtin.copy:
+    content: |
+      Types: deb
+      URIs: https://pkgs.netbird.io/debian
+      Suites: stable
+      Components: main
+      Signed-By: /usr/share/keyrings/netbird-archive-keyring.gpg
+    dest: /etc/apt/sources.list.d/netbird.sources
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Instalar NetBird pelo repositório APT oficial
+  ansible.builtin.apt:
+    name: netbird
+    state: present
+    update_cache: true
+  when: not ansible_check_mode
+
+- name: Habilitar serviço NetBird na inicialização
+  ansible.builtin.systemd_service:
+    name: netbird
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Consultar estado inicial do NetBird sem falhar
+  ansible.builtin.command:
+    argv:
+      - netbird
+      - status
+      - --detail
+  register: netbird_initial_status
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Verificar prontidão inicial do NetBird sem falhar
+  ansible.builtin.command:
+    argv:
+      - netbird
+      - status
+      - --check
+      - ready
+  register: netbird_initial_ready
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Extrair dados do estado inicial sem expor a resposta
+  ansible.builtin.set_fact:
+    netbird_initial_fqdn: >-
+      {{ netbird_initial_status.stdout | default('')
+         | regex_findall('(?im)^FQDN:\s*([^\s]+)\s*$')
+         | first | default('', true) }}
+    netbird_initial_status_ready: "{{ netbird_initial_ready.rc == 0 }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Avaliar validade do FQDN inicial do NetBird
+  ansible.builtin.set_fact:
+    netbird_initial_fqdn_valid: >-
+      {{ netbird_initial_fqdn | length > 0 and
+          netbird_initial_fqdn | length <= 253 and
+          netbird_initial_fqdn is match(
+            '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+          ) and
+          netbird_initial_fqdn is not match('^\d{1,3}(?:\.\d{1,3}){3}$') }}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Recusar peer registrado com identidade NetBird inesperada
+  ansible.builtin.assert:
+    that:
+      - not (netbird_initial_status_ready | bool) or (netbird_initial_fqdn | lower) == (netbird_expected_fqdn | lower)
+    fail_msg: O peer NetBird conectado não corresponde ao FQDN esperado para este host.
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Definir necessidade de registro com setup-key
+  ansible.builtin.set_fact:
+    netbird_registration_required: >-
+       {{ not (netbird_initial_status_ready | bool and
+              netbird_initial_fqdn_valid | bool) }}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Registrar VM no NetBird usando setup-key somente quando necessário
+  when:
+    - not ansible_check_mode
+    - netbird_registration_required | bool
+  block:
+    - name: Validar setup-key antes da tentativa de registro
+      ansible.builtin.assert:
+        that:
+          - netbird_setup_key | default('') | length > 0
+        fail_msg: netbird_setup_key deve ser fornecida via Ansible Vault para registrar uma VM desconectada.
+      no_log: true
+
+    - name: Criar arquivo temporário privado para setup-key
+      ansible.builtin.tempfile:
+        path: /root
+        state: file
+        prefix: .netbird-setup-key.
+      register: netbird_setup_key_tmp
+      no_log: true
+
+    - name: Copiar setup-key temporariamente para arquivo privado em /root
+      ansible.builtin.copy:
+        content: "{{ netbird_setup_key }}"
+        dest: "{{ netbird_setup_key_tmp.path }}"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Executar netbird up com setup-key
+      ansible.builtin.command:
+        argv: >-
+          {{ ['netbird', 'up', '--setup-key-file', netbird_setup_key_tmp.path,
+              '--hostname', inventory_hostname]
+             + (['--management-url', netbird_management_url]
+                if netbird_management_url | default('') | length > 0 else []) }}
+      register: netbird_up_result
+      changed_when: true
+      no_log: true
+
+  rescue:
+    - name: Falhar onboarding sem expor setup-key
+      ansible.builtin.fail:
+        msg: O registro no NetBird falhou; o inventário não foi alterado.
+      no_log: true
+  always:
+    - name: Remover arquivo temporário de setup-key após tentativa de registro
+      ansible.builtin.file:
+        path: "{{ netbird_setup_key_tmp.path }}"
+        state: absent
+      when:
+        - netbird_registration_required | bool
+        - netbird_setup_key_tmp.path is defined
+      no_log: true
+
+- name: Validar saúde final do NetBird
+  ansible.builtin.command:
+    argv:
+      - netbird
+      - status
+      - --check
+      - startup
+  register: netbird_final_health
+  until: netbird_final_health.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Consultar FQDN final do NetBird
+  ansible.builtin.command:
+    argv:
+      - netbird
+      - status
+      - --detail
+  register: netbird_status_result
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Extrair FQDN do estado final
+  ansible.builtin.set_fact:
+    netbird_fqdn: >-
+      {{ netbird_status_result.stdout
+         | regex_findall('(?im)^FQDN:\s*([^\s]+)\s*$')
+         | first | default('', true) }}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Validar FQDN extraído do estado final
+  ansible.builtin.assert:
+    that:
+      - netbird_fqdn | length > 0
+      - netbird_fqdn | length <= 253
+      - >-
+        netbird_fqdn is match(
+        '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+        )
+      - netbird_fqdn is not match('^\d{1,3}(?:\.\d{1,3}){3}$')
+      - (netbird_fqdn | lower) == (netbird_expected_fqdn | lower)
+    fail_msg: >-
+      O FQDN do NetBird está ausente, inválido ou inesperado; ele não corresponde
+      à identidade aprovada para este host.
+  no_log: true
+  when: not ansible_check_mode

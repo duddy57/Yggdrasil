@@ -1,0 +1,17 @@
+---
+argument_specs:
+  main:
+    short_description: Cria e protege a conta Linux dedicada à automação Ansible
+    description:
+      - Cria usuário e grupo dedicados à automação, instala chave SSH exclusiva,
+        configura sudo sem senha e desativa login por senha via sshd_config.d.
+    options:
+      automation_user_name:
+        type: str
+        default: ansible
+        description: Nome da conta Linux dedicada à automação.
+      automation_user_public_key:
+        type: str
+        required: true
+        no_log: true
+        description: Chave pública SSH autorizada exclusivamente para a conta de automação.

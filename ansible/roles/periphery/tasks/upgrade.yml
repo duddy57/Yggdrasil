@@ -1,0 +1,111 @@
+---
+- name: Verificar existência do binário do Periphery
+  ansible.builtin.stat:
+    path: /usr/local/bin/periphery
+  register: periphery_bin_stat
+
+- name: Confirmar que o binário do Periphery existe antes da atualização
+  ansible.builtin.assert:
+    that:
+      - periphery_bin_stat.stat.exists
+    fail_msg: >-
+      O binário /usr/local/bin/periphery não foi encontrado.
+      Esta operação é para atualização, não para instalação inicial.
+      Execute primeiro: ansible-playbook playbooks/periphery.yml -e periphery_operation=install
+
+- name: Consultar versão atual instalada do Periphery
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/periphery
+      - --version
+  register: periphery_current_version_output
+  changed_when: false
+  check_mode: false
+
+- name: Extrair versão semver da saída atual
+  ansible.builtin.set_fact:
+    periphery_current_version: >-
+      {{ periphery_current_version_output.stdout
+         | regex_findall('[0-9]+\.[0-9]+\.[0-9]+')
+         | first | default('') }}
+
+- name: Verificar se a versão atual já corresponde à versão alvo
+  ansible.builtin.set_fact:
+    periphery_version_match: "{{ periphery_current_version == (periphery_target_version | trim) }}"
+
+- name: Informar que o Periphery já está na versão desejada
+  ansible.builtin.debug:
+    msg: >-
+      Periphery já está na versão {{ periphery_target_version | trim }}.
+      Nenhuma alteração de binário necessária.
+  when: periphery_version_match
+
+- name: Baixar binário verificado e atualizar Periphery
+  ansible.builtin.include_tasks: binary.yml
+  when: not periphery_version_match
+
+- name: Impor permissão restrita 0600 na configuração do Periphery quando presente
+  ansible.builtin.file:
+    path: "{{ periphery_root_directory }}/periphery.config.toml"
+    owner: root
+    group: root
+    mode: "0600"
+  when: not ansible_check_mode
+
+- name: Garantir serviço Periphery em execução após atualização
+  ansible.builtin.systemd_service:
+    name: periphery
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - not ansible_check_mode
+    - not periphery_version_match
+
+- name: Consultar versão após atualização
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/periphery
+      - --version
+  register: periphery_updated_version_output
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - not periphery_version_match
+
+- name: Extrair versão semver após atualização
+  ansible.builtin.set_fact:
+    periphery_updated_version: >-
+      {{ periphery_updated_version_output.stdout
+         | regex_findall('[0-9]+\.[0-9]+\.[0-9]+')
+         | first | default('') }}
+  when:
+    - not ansible_check_mode
+    - not periphery_version_match
+
+- name: Confirmar versão instalada após atualização
+  ansible.builtin.assert:
+    that:
+      - periphery_updated_version == (periphery_target_version | trim)
+    fail_msg: >-
+      A atualização falhou. Versão esperada: {{ periphery_target_version | trim }},
+      versão instalada: {{ periphery_updated_version }}.
+      Verifique os logs: journalctl -u periphery -n 50
+  when:
+    - not ansible_check_mode
+    - not periphery_version_match
+
+- name: Consultar estado do serviço Periphery
+  ansible.builtin.service_facts:
+  when: not ansible_check_mode
+
+- name: Confirmar que o serviço Periphery existe e está em execução
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services['periphery.service'] is defined
+      - ansible_facts.services['periphery.service'].state == 'running'
+    fail_msg: >-
+      O serviço Periphery não está em execução após a atualização.
+      Verifique: systemctl status periphery
+      Logs: journalctl -u periphery -n 50
+  when: not ansible_check_mode

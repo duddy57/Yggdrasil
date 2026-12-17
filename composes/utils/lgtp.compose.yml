@@ -1,0 +1,179 @@
+name: monitoring
+
+x-common: &common
+  restart: unless-stopped
+  networks:
+    - monitoring
+  environment:
+    TZ: America/Sao_Paulo
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Populate named volumes with ownership matching the unprivileged service users.
+  init-volumes:
+    image: busybox:1.37
+    restart: "no"
+    user: "0:0"
+    command:
+      - sh
+      - -ec
+      - |
+        chown 472:472 /grafana
+        chown 65534:65534 /prometheus
+        chown 1001:1001 /loki
+        chown 10001:10001 /tempo
+    volumes:
+      - grafana-data:/grafana
+      - prometheus-data:/prometheus
+      - loki-data:/loki
+      - tempo-data:/tempo
+    network_mode: none
+
+  grafana:
+    <<: *common
+    image: grafana/grafana:13.2
+    user: "472:472"
+    environment:
+      TZ: America/Sao_Paulo
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_METRICS_ENABLED: "false"
+    ports:
+      - host_ip: ${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP to Asgard's NetBird address}
+        target: 3000
+        published: "3000"
+        protocol: tcp
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - type: bind
+        source: ../../observabilidade/grafana/provisioning/datasources
+        target: /etc/grafana/provisioning/datasources
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+        reservations:
+          cpus: "0.15"
+          memory: 256M
+
+  prometheus:
+    <<: *common
+    image: prom/prometheus:latest
+    user: "65534:65534"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+      - "--web.enable-remote-write-receiver"
+    ports:
+      - host_ip: ${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP to Asgard's NetBird address}
+        target: 9090
+        published: "9090"
+        protocol: tcp
+    volumes:
+      - prometheus-data:/prometheus
+      - type: bind
+        source: ../../observabilidade/prometheus/prometheus.yaml
+        target: /etc/prometheus/prometheus.yml
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 1536M
+        reservations:
+          cpus: "0.25"
+          memory: 512M
+
+  loki:
+    <<: *common
+    user: "1001:1001"
+    image: grafana/loki:latest
+    command:
+      - "-config.file=/etc/loki/local-config.yaml"
+    ports:
+      - host_ip: ${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP to Asgard's NetBird address}
+        target: 3100
+        published: "3100"
+        protocol: tcp
+    volumes:
+      - loki-data:/loki
+      - type: bind
+        source: ../../observabilidade/loki/loki-config.yaml
+        target: /etc/loki/local-config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.10"
+          memory: 128M
+
+  tempo:
+    <<: *common
+    image: grafana/tempo:latest
+    user: "10001:10001"
+    command:
+      - "-config.file=/etc/tempo/tempo.yaml"
+    volumes:
+      - tempo-data:/var/tempo
+      - type: bind
+        source: ../../observabilidade/tempo/tempo.yaml
+        target: /etc/tempo/tempo.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.10"
+          memory: 128M
+
+networks:
+  monitoring:
+    driver: bridge
+
+volumes:
+  grafana-data:
+  prometheus-data:
+  loki-data:
+  tempo-data:

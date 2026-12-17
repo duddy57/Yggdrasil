@@ -1,0 +1,27 @@
+---
+argument_specs:
+  main:
+    short_description: Provisiona diretórios seguros para volumes bind do Docker
+    description:
+      - Valida e cria caminhos em docker_volumes_root/volumes sem seguir links
+        simbólicos e rejeitando colisões entre diretórios ancestrais.
+    options:
+      bind_volumes:
+        type: raw
+        required: true
+        description: Lista YAML ou string JSON contendo objetos com name, uid, gid e mode.
+      docker_volumes_root:
+        type: str
+        description: Caminho raiz do Docker herdado de docker_root (/srv/docker por padrão).
+      docker_volumes_base_owner:
+        type: str
+        default: "1002"
+        description: Proprietário esperado do diretório raiz do Docker.
+      docker_volumes_base_group:
+        type: str
+        default: "1002"
+        description: Grupo esperado do diretório raiz do Docker.
+      docker_volumes_trusted_bases:
+        type: list
+        elements: dict
+        description: Diretórios base verificados antes da criação dos volumes bind.

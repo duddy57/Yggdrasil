@@ -1,0 +1,26 @@
+---
+# Primeira fase: valida TODOS os hosts antes de modificar qualquer firewall.
+# Se qualquer servidor falhar, o deploy sequencial nem começa.
+- name: Validar todos os servidores antes do firewall
+  hosts: all
+  gather_facts: true
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Validar configuração e estado existente
+      ansible.builtin.import_role:
+        name: firewall
+        tasks_from: preflight
+
+# Segunda fase: aplica em série, um servidor por vez.
+- name: Aplicar firewall sequencialmente com rollback individual
+  hosts: all
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Instalar e aplicar política do firewall
+      ansible.builtin.import_role:
+        name: firewall
+        tasks_from: deploy

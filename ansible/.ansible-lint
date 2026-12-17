@@ -1,0 +1,13 @@
+---
+profile: production
+exclude_paths:
+  - .ansible/
+  - .git/
+  - .github/
+  - .forgejo/
+  - .slim/
+  - .ssh/
+  - .venv/
+  - logs/
+  - inventory/group_vars/onboarding/vault.yml
+  - inventory/vault/

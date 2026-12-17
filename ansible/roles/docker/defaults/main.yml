@@ -1,0 +1,26 @@
+---
+# Pacotes oficiais do Docker Engine instalados no bootstrap dos hosts.
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# Raiz de dados normalmente definida em inventory/group_vars/all.yml.
+docker_root: /srv/docker
+
+# Mantém propriedade configurável preservando o UID/GID existente de automação.
+docker_base_owner: "1002"
+docker_base_group: "1002"
+
+# Defaults para novos containers; não substituem outras opções do daemon.
+docker_logging_options:
+  max-size: "20m"
+  max-file: "3"
+
+docker_apt_key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+docker_supported_architectures:
+  - amd64
+  - arm64
+  - armhf

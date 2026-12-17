@@ -1,0 +1,7 @@
+---
+- name: Processar prefixos do volume de forma top-down
+  ansible.builtin.include_tasks: provision_prefix.yml
+  loop: "{{ range(1, docker_volumes_entry.name.split('/') | length + 1) | list }}"
+  loop_control:
+    loop_var: docker_volumes_prefix_length
+    label: "{{ docker_volumes_root }}/volumes/{{ docker_volumes_entry.name.split('/')[:docker_volumes_prefix_length] | join('/') }}"

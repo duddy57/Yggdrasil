@@ -1,0 +1,400 @@
+---
+# Inicia deliberadamente com raw: imagens Debian/Ubuntu minimalistas em nuvem
+# podem ainda não possuir Python instalado.
+- name: Instalar pré-requisitos em imagens Debian/Ubuntu minimalistas (raw)
+  ansible.builtin.raw: >-
+    set -eu;
+    test -r /etc/os-release || { echo "ERRO: /etc/os-release não encontrado." >&2; exit 1; };
+    . /etc/os-release;
+    case "${ID:-}" in debian|ubuntu) ;; *)
+      echo "ERRO: este bootstrap requer Debian ou Ubuntu." >&2; exit 1;;
+    esac;
+    command -v apt-get >/dev/null 2>&1 || {
+      echo "ERRO: apt-get não encontrado. Este bootstrap requer Debian/Ubuntu." >&2;
+      exit 1;
+    };
+    needs_update=false;
+    command -v python3 >/dev/null 2>&1 || needs_update=true;
+    command -v git >/dev/null 2>&1 || needs_update=true;
+    if [ "$needs_update" = true ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq;
+      command -v python3 >/dev/null 2>&1 ||
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null;
+      command -v git >/dev/null 2>&1 ||
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git >/dev/null;
+    fi;
+    echo OK
+  register: bootstrap_vm_raw_prereq
+  changed_when: "'OK' not in bootstrap_vm_raw_prereq.stdout"
+  when: not ansible_check_mode
+
+- name: Validar usuário de operações
+  ansible.builtin.assert:
+    that:
+      - bootstrap_vm_operations_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+    fail_msg: BOOTSTRAP_OPERATIONS_USER deve ser um nome de usuário Linux válido.
+
+- name: Validar formato dos parâmetros do Helix
+  ansible.builtin.assert:
+    that:
+      - bootstrap_vm_helix_version | length > 0
+      - bootstrap_vm_helix_version is match('^\d+\.\d+\.\d+$')
+      - >-
+        bootstrap_vm_helix_sha256 | length == 0
+        or bootstrap_vm_helix_sha256 is match('^(sha256:)?[0-9a-fA-F]{64}$')
+    fail_msg: >-
+      Dados do Helix inválidos. BOOTSTRAP_HELIX_VERSION deve seguir semver e
+      BOOTSTRAP_HELIX_SHA256, quando informada, deve conter 64 caracteres hexadecimais.
+
+- name: Instalar pacotes base do bootstrap
+  ansible.builtin.apt:
+    name:
+      - python3
+      - git
+      - iputils-ping
+      - iproute2
+      - dnsutils
+      - curl
+      - traceroute
+      - sudo
+      - openssl
+      - ca-certificates
+      - wget
+      - xz-utils
+    state: present
+    update_cache: true
+  when: not ansible_check_mode
+
+- name: Criar grupo do usuário de operações
+  ansible.builtin.group:
+    name: "{{ bootstrap_vm_operations_user }}"
+    state: present
+    system: false
+  when: not ansible_check_mode
+
+- name: Verificar se o usuário de operações já existe
+  ansible.builtin.command:
+    argv:
+      - getent
+      - passwd
+      - "{{ bootstrap_vm_operations_user }}"
+  register: bootstrap_vm_operations_user_before
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Criar usuário de operações
+  ansible.builtin.user:
+    name: "{{ bootstrap_vm_operations_user }}"
+    group: "{{ bootstrap_vm_operations_user }}"
+    groups:
+      - users
+      - sudo
+    append: true
+    home: "/home/{{ bootstrap_vm_operations_user }}"
+    create_home: true
+    shell: /bin/bash
+    state: present
+  register: bootstrap_vm_operations_user_result
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Registrar criação do usuário de operações
+  ansible.builtin.set_fact:
+    bootstrap_vm_operations_user_created: >-
+      {{ bootstrap_vm_operations_user_before.rc != 0 and bootstrap_vm_operations_user_result.changed }}
+  when: not ansible_check_mode
+
+- name: Configurar senha do usuário de operações somente na criação
+  when:
+    - not ansible_check_mode
+    - bootstrap_vm_operations_user_created | bool
+  block:
+    - name: Verificar existência do arquivo Vault do bootstrap_vm no controller
+      ansible.builtin.stat:
+        path: "{{ bootstrap_vm_vault_file }}"
+      delegate_to: localhost
+      become: false
+      register: bootstrap_vm_vault_stat
+      when: bootstrap_vm_operations_password_hash | trim | length == 0
+
+    - name: Carregar hash de senha do usuário de operações a partir do Ansible Vault
+      ansible.builtin.include_vars:
+        file: "{{ bootstrap_vm_vault_file }}"
+      no_log: true
+      when:
+        - bootstrap_vm_operations_password_hash | trim | length == 0
+        - bootstrap_vm_vault_stat.stat.exists | default(false)
+
+    - name: Consolidar hash de senha configurado para o usuário de operações
+      ansible.builtin.set_fact:
+        bootstrap_vm_effective_password_hash: >-
+          {{ (bootstrap_vm_operations_password_hash | trim)
+             if (bootstrap_vm_operations_password_hash | trim | length > 0)
+             else (bootstrap_vm_vault_operations_password_hash | default('') | trim) }}
+      no_log: true
+
+    - name: Exigir hash no Vault ou autorização explícita para prompt interativo
+      ansible.builtin.assert:
+        that:
+          - >-
+            bootstrap_vm_effective_password_hash | length > 0
+            or (bootstrap_vm_allow_interactive_password | bool)
+        fail_msg: >-
+          O usuário {{ bootstrap_vm_operations_user }} acabou de ser criado e requer
+          um hash de senha para sudo. Defina bootstrap_vm_vault_operations_password_hash
+          em inventory/vault/bootstrap_vm.yml (gerado com 'openssl passwd -6' e passe
+          --ask-vault-pass / --vault-password-file) ou habilite explicitamente
+          BOOTSTRAP_INTERACTIVE_PASSWORD=true em sessão interativa.
+      no_log: true
+
+    - name: Solicitar senha interativamente quando habilitado e sem hash pré-definido
+      ansible.builtin.pause:
+        prompt: "Defina a senha para {{ bootstrap_vm_operations_user }}"
+        echo: false
+      register: bootstrap_vm_operations_password
+      no_log: true
+      when:
+        - bootstrap_vm_effective_password_hash | length == 0
+        - bootstrap_vm_allow_interactive_password | bool
+
+    - name: Solicitar confirmação da senha interativa
+      ansible.builtin.pause:
+        prompt: "Confirme a senha para {{ bootstrap_vm_operations_user }}"
+        echo: false
+      register: bootstrap_vm_operations_password_confirm
+      no_log: true
+      when:
+        - bootstrap_vm_effective_password_hash | length == 0
+        - bootstrap_vm_allow_interactive_password | bool
+
+    - name: Validar coincidência da senha interativa
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_operations_password.user_input | length > 0
+          - bootstrap_vm_operations_password.user_input == bootstrap_vm_operations_password_confirm.user_input
+        fail_msg: As senhas informadas não coincidem ou estão vazias.
+      no_log: true
+      when:
+        - bootstrap_vm_effective_password_hash | length == 0
+        - bootstrap_vm_allow_interactive_password | bool
+
+    - name: Gerar hash SHA-512 no controller a partir da senha interativa
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - passwd
+          - -6
+          - -stdin
+        stdin: "{{ bootstrap_vm_operations_password.user_input }}"
+      register: bootstrap_vm_interactive_hash_cmd
+      changed_when: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+      when:
+        - bootstrap_vm_effective_password_hash | length == 0
+        - bootstrap_vm_allow_interactive_password | bool
+
+    - name: Adotar hash gerado interativamente
+      ansible.builtin.set_fact:
+        bootstrap_vm_effective_password_hash: "{{ bootstrap_vm_interactive_hash_cmd.stdout | trim }}"
+      no_log: true
+      when:
+        - bootstrap_vm_effective_password_hash | length == 0
+        - bootstrap_vm_allow_interactive_password | bool
+
+    - name: Validar formato criptográfico do hash da senha
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_effective_password_hash is match('^\$(6|y)\$[^\s:]+$')
+        fail_msg: >-
+          O hash de senha do usuário de operações deve ser um hash crypt SHA-512 ($6$)
+          ou yescrypt ($y$) válido (ex.: gerado por 'openssl passwd -6').
+      no_log: true
+
+    - name: Aplicar hash de senha ao usuário de operações recém-criado
+      ansible.builtin.user:
+        name: "{{ bootstrap_vm_operations_user }}"
+        password: "{{ bootstrap_vm_effective_password_hash }}"
+        update_password: always
+      no_log: true
+
+- name: Consultar diretório home do usuário SSH inicial
+  ansible.builtin.command:
+    argv:
+      - getent
+      - passwd
+      - "{{ bootstrap_vm_ssh_user }}"
+  register: bootstrap_vm_ssh_user_getent
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Validar diretório home do usuário SSH inicial
+  ansible.builtin.assert:
+    that:
+      - bootstrap_vm_ssh_user_getent.rc == 0
+      - bootstrap_vm_ssh_user_getent.stdout.split(':') | length >= 7
+      - bootstrap_vm_ssh_user_getent.stdout.split(':')[5] is match('^/.+')
+    fail_msg: >-
+      Não foi possível obter um diretório home válido para BOOTSTRAP_SSH_USER via getent.
+  when: not ansible_check_mode
+
+- name: Ler authorized_keys do usuário SSH inicial
+  ansible.builtin.slurp:
+    src: "{{ bootstrap_vm_ssh_user_getent.stdout.split(':')[5] }}/.ssh/authorized_keys"
+  register: bootstrap_vm_initial_authorized_keys
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Validar authorized_keys inicial
+  ansible.builtin.assert:
+    that:
+      - bootstrap_vm_initial_authorized_keys.content | length > 0
+    fail_msg: >-
+      O arquivo authorized_keys de BOOTSTRAP_SSH_USER está vazio ou não existe.
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Criar diretório .ssh do usuário de operações
+  ansible.builtin.file:
+    path: "/home/{{ bootstrap_vm_operations_user }}/.ssh"
+    state: directory
+    owner: "{{ bootstrap_vm_operations_user }}"
+    group: "{{ bootstrap_vm_operations_user }}"
+    mode: "0700"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Copiar authorized_keys para o usuário de operações
+  ansible.builtin.copy:
+    content: "{{ bootstrap_vm_initial_authorized_keys.content | b64decode }}"
+    dest: "/home/{{ bootstrap_vm_operations_user }}/.ssh/authorized_keys"
+    owner: "{{ bootstrap_vm_operations_user }}"
+    group: "{{ bootstrap_vm_operations_user }}"
+    mode: "0600"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Verificar se o Helix já está instalado
+  ansible.builtin.stat:
+    path: /usr/local/bin/hx
+  register: bootstrap_vm_helix_stat
+  when: not ansible_check_mode
+
+- name: Detectar arquitetura e instalar Helix verificado por SHA-256
+  when:
+    - not ansible_check_mode
+    - not bootstrap_vm_helix_stat.stat.exists
+  block:
+    - name: Detectar arquitetura real da VM via uname
+      ansible.builtin.command:
+        argv:
+          - uname
+          - -m
+      register: bootstrap_vm_uname_arch
+      changed_when: false
+
+    - name: Validar arquitetura suportada pelo pacote oficial do Helix
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_uname_arch.stdout | trim in ['x86_64', 'aarch64', 'arm64']
+        fail_msg: "Arquitetura '{{ bootstrap_vm_uname_arch.stdout | trim }}' não suportada para o Helix."
+
+    - name: Definir identificadores de arquitetura e artefato do Helix
+      ansible.builtin.set_fact:
+        bootstrap_vm_helix_arch: >-
+          {{ 'aarch64' if (bootstrap_vm_uname_arch.stdout | trim) in ['aarch64', 'arm64'] else 'x86_64' }}
+        bootstrap_vm_helix_asset: >-
+          helix-{{ bootstrap_vm_helix_version }}-{{
+            'aarch64' if (bootstrap_vm_uname_arch.stdout | trim) in ['aarch64', 'arm64'] else 'x86_64'
+          }}-linux.tar.xz
+
+    - name: Resolver checksum SHA-256 configurado ou fixado nos padrões
+      ansible.builtin.set_fact:
+        bootstrap_vm_helix_resolved_checksum: >-
+          {{ (('sha256:' ~ bootstrap_vm_helix_sha256)
+              if not (bootstrap_vm_helix_sha256 is match('^sha256:'))
+              else bootstrap_vm_helix_sha256)
+             if (bootstrap_vm_helix_sha256 | trim | length > 0)
+             else (bootstrap_vm_helix_checksums.get(bootstrap_vm_helix_version, {}).get(bootstrap_vm_helix_arch, '')) }}
+
+    - name: Consultar digest SHA-256 oficial da release do Helix no GitHub quando versão customizada
+      ansible.builtin.uri:
+        url: "https://api.github.com/repos/helix-editor/helix/releases/tags/{{ bootstrap_vm_helix_version }}"
+        return_content: true
+        headers:
+          Accept: application/vnd.github+json
+      delegate_to: localhost
+      become: false
+      register: bootstrap_vm_helix_release_meta
+      changed_when: false
+      when: bootstrap_vm_helix_resolved_checksum | length == 0
+
+    - name: Extrair digest SHA-256 oficial do artefato do Helix
+      ansible.builtin.set_fact:
+        bootstrap_vm_helix_resolved_checksum: >-
+          {{ (bootstrap_vm_helix_release_meta.json.assets | default([])
+              | selectattr('name', 'equalto', bootstrap_vm_helix_asset)
+              | map(attribute='digest')
+              | select('string')
+              | first)
+             | default('') }}
+      when: bootstrap_vm_helix_resolved_checksum | length == 0
+
+    - name: Exigir checksum SHA-256 válido antes do download do Helix
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_helix_resolved_checksum is match('^sha256:[0-9a-fA-F]{64}$')
+        fail_msg: >-
+          Não foi possível determinar um checksum SHA-256 válido para {{ bootstrap_vm_helix_asset }}.
+          Informe BOOTSTRAP_HELIX_SHA256 explicitamente.
+
+    - name: Criar diretório temporário privado em /root para download do Helix
+      ansible.builtin.tempfile:
+        path: /root
+        state: directory
+        prefix: .helix-stage.
+      register: bootstrap_vm_helix_tmpdir
+
+    - name: Baixar release oficial do Helix com verificação obrigatória de SHA-256
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/helix-editor/helix/releases/download/{{ bootstrap_vm_helix_version }}/{{ bootstrap_vm_helix_asset }}
+        dest: "{{ bootstrap_vm_helix_tmpdir.path }}/{{ bootstrap_vm_helix_asset }}"
+        owner: root
+        group: root
+        mode: "0600"
+        checksum: "{{ bootstrap_vm_helix_resolved_checksum }}"
+
+    - name: Extrair pacote do Helix
+      ansible.builtin.unarchive:
+        src: "{{ bootstrap_vm_helix_tmpdir.path }}/{{ bootstrap_vm_helix_asset }}"
+        dest: /opt
+        remote_src: true
+        creates: "/opt/helix-{{ bootstrap_vm_helix_version }}-{{ bootstrap_vm_helix_arch }}-linux"
+
+    - name: Renomear diretório de instalação do Helix
+      ansible.builtin.command:
+        argv:
+          - mv
+          - -f
+          - "/opt/helix-{{ bootstrap_vm_helix_version }}-{{ bootstrap_vm_helix_arch }}-linux"
+          - /opt/helix
+      args:
+        creates: /opt/helix
+  always:
+    - name: Remover diretório temporário privado do Helix
+      ansible.builtin.file:
+        path: "{{ bootstrap_vm_helix_tmpdir.path }}"
+        state: absent
+      when: bootstrap_vm_helix_tmpdir.path is defined
+
+- name: Criar link simbólico hx
+  ansible.builtin.file:
+    src: /opt/helix/hx
+    dest: /usr/local/bin/hx
+    state: link
+    force: true
+    mode: "0755"
+  when: not ansible_check_mode

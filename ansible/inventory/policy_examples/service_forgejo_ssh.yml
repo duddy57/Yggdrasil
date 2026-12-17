@@ -1,0 +1,5 @@
+---
+# Forgejo SSH via Traefik: TCP 222 publicado por Docker somente no asteri-is.
+firewall_policy_service_forgejo_ssh:
+  docker_ipv4_tcp:
+    - 222

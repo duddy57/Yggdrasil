@@ -1,0 +1,3 @@
+---
+# Apenas configuração para hosts Docker independentes; firewall não é aplicado aqui.
+firewall_manage_docker: true

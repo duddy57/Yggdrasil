@@ -1,0 +1,27 @@
+# Gerenciado pelo Ansible (permissão 0600 root:root)
+root_directory = "{{ periphery_root_directory }}"
+default_terminal_command = "bash"
+disable_terminals = false
+disable_container_terminals = false
+stats_polling_rate = "5-sec"
+container_stats_polling_rate = "30-sec"
+legacy_compose_cli = false
+include_disk_mounts = []
+exclude_disk_mounts = []
+
+core_address = "{{ periphery_effective_core_address }}"
+connect_as = "{{ ansible_hostname }}"
+onboarding_key = "{{ periphery_effective_onboarding_key }}"
+
+port = 8120
+bind_ip = "{{ periphery_bind_ip }}"
+allowed_ips = []
+ssl_enabled = true
+
+logging.level = "info"
+logging.stdio = "standard"
+logging.otlp_endpoint = ""
+logging.opentelemetry_service_name = "Periphery"
+logging.opentelemetry_scope_name = "Komodo"
+logging.pretty = false
+pretty_startup_config = false

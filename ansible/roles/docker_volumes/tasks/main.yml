@@ -1,0 +1,97 @@
+---
+- name: Validar raiz Docker do host
+  ansible.builtin.assert:
+    that:
+      - docker_volumes_root | length > 0
+      - docker_volumes_root is match('^/')
+      - "'..' not in docker_volumes_root.split('/')"
+    fail_msg: docker_root do host deve ser um caminho absoluto não vazio e sem componentes ..
+  no_log: true
+
+- name: Analisar bind_volumes recebido como string JSON
+  ansible.builtin.set_fact:
+    docker_volumes_bind_list: "{{ bind_volumes | from_json }}"
+  when: bind_volumes is defined and bind_volumes is string
+
+- name: Preservar bind_volumes recebido como lista
+  ansible.builtin.set_fact:
+    docker_volumes_bind_list: "{{ bind_volumes }}"
+  when: bind_volumes is defined and bind_volumes is not string
+
+- name: Exigir declaração não vazia de volumes bind
+  ansible.builtin.assert:
+    that:
+      - bind_volumes is defined
+      - docker_volumes_bind_list | type_debug == 'list'
+      - docker_volumes_bind_list | length > 0
+    fail_msg: Informe uma lista não vazia em bind_volumes.
+
+- name: Validar definições dos volumes bind
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.name is defined
+      - item.name is string
+      - item.name is match('^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$')
+      - item.uid is defined
+      - item.uid | string is match('^[0-9]+$')
+      - item.uid | int <= 4294967294
+      - item.gid is defined
+      - item.gid | string is match('^[0-9]+$')
+      - item.gid | int <= 4294967294
+      - item.mode is defined
+      - item.mode | string is match('^[0-7]{3,4}$')
+    fail_msg: Cada volume bind deve ter um nome seguro, uid/gid numéricos e modo octal.
+  loop: "{{ docker_volumes_bind_list }}"
+  loop_control:
+    label: "{{ item.name | default('nome ausente') }}"
+
+- name: Rejeitar nomes duplicados de volumes bind
+  ansible.builtin.assert:
+    that:
+      - docker_volumes_bind_list | map(attribute='name') | list | unique | length == docker_volumes_bind_list | length
+    fail_msg: bind_volumes não pode conter nomes duplicados.
+
+- name: Rejeitar colisões entre volumes bind e seus ancestrais
+  ansible.builtin.include_tasks: validate_collision.yml
+  loop: "{{ docker_volumes_bind_list }}"
+  loop_control:
+    loop_var: docker_volumes_candidate
+    label: "{{ docker_volumes_candidate.name | default('nome ausente') }}"
+
+- name: Inspecionar diretórios base bind confiáveis sem seguir links simbólicos
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    follow: false
+  loop: "{{ docker_volumes_trusted_bases }}"
+  register: docker_volumes_base_stats
+
+- name: Exigir diretórios base bind confiáveis
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.isdir
+      - not item.stat.islnk
+    fail_msg: "{{ item.stat.path | default('base bind') }} deve ser um diretório real existente."
+  loop: "{{ docker_volumes_base_stats.results }}"
+  loop_control:
+    label: "{{ item.stat.path | default('base bind ausente') }}"
+
+- name: Impor propriedade e permissões das bases bind confiáveis
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+    follow: false
+  loop: "{{ docker_volumes_trusted_bases }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Garantir que todos os prefixos dos volumes bind existam
+  ansible.builtin.include_tasks: provision_prefixes.yml
+  loop: "{{ docker_volumes_bind_list }}"
+  loop_control:
+    loop_var: docker_volumes_entry
+    label: "{{ docker_volumes_root }}/volumes/{{ docker_volumes_entry.name }}"

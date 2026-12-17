@@ -1,0 +1,35 @@
+name: alloy
+
+services:
+  alloy:
+    image: grafana/alloy:v1.17.1
+    container_name: alloy
+    restart: unless-stopped
+    hostname: ${HOST_NAME:?HOST_NAME is required}
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/conf.d
+    environment:
+      HOST_NAME: ${HOST_NAME:?HOST_NAME is required}
+      PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:?PROMETHEUS_REMOTE_WRITE_URL is required}
+      LOKI_PUSH_URL: ${LOKI_PUSH_URL:?LOKI_PUSH_URL is required}
+    volumes:
+      - /etc/alloy/conf.d:/etc/alloy/conf.d:ro
+      - /var/lib/alloy/data:/var/lib/alloy/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /:/rootfs:ro
+      - /run:/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "${ALLOY_CPU_LIMIT:-0.5}"
+          memory: ${ALLOY_MEMORY_LIMIT:-384M}

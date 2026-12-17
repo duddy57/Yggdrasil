@@ -1,0 +1,239 @@
+---
+- name: Exigir autorização explícita para aplicar firewall
+  ansible.builtin.assert:
+    that:
+      - firewall_apply | bool
+      - firewall_rollback_seconds | int >= 180
+      - firewall_rollback_seconds | int <= 900
+    fail_msg: >-
+      Aplicação bloqueada. Confirme com -e firewall_apply=true e
+      configure rollback entre 180 e 900 segundos.
+
+- name: Exigir perfil revisado antes de alterar um servidor
+  ansible.builtin.assert:
+    that:
+      - "'firewall_ready' in group_names"
+    fail_msg: >-
+      {{ inventory_hostname }} ainda não está em firewall_ready.
+      Inclua o host no inventory/hosts.yml somente após revisar as portas
+      publicadas e o acesso de emergência.
+
+- name: Identificar interface pública pela rota IPv4 padrão
+  ansible.builtin.set_fact:
+    firewall_public_interface: >-
+      {{
+        firewall_public_interface
+        if (firewall_public_interface | trim | length > 0)
+        else (ansible_facts.get('default_ipv4', {}).get('interface', ''))
+      }}
+
+- name: Validar interface pública detectada
+  ansible.builtin.assert:
+    that:
+      - firewall_public_interface | length > 0
+      - firewall_public_interface not in (firewall_ipv4_vpn_interfaces + ['wg0', 'wt0'])
+      - firewall_public_interface != 'lo'
+    fail_msg: >-
+      Falha ao detectar interface pública de {{ inventory_hostname }}.
+      Verifique a rota padrão IPv4; configuração manual só deve ser usada
+      quando o roteamento tiver sido revisado.
+
+- name: Verificar que o túnel NetBird está presente antes de fechar INPUT
+  ansible.builtin.assert:
+    that:
+      - "'wt0' in ansible_facts.get('interfaces', [])"
+      - "'wt0' in firewall_ipv4_vpn_interfaces"
+    fail_msg: >-
+      O host {{ inventory_hostname }} não tem wt0 ativo ou não permite wt0 no
+      firewall. Não aplicar regras INPUT DROP sem preservar a rede de gestão.
+  when: "'netbird_peers' in group_names"
+
+- name: Selecionar grupos de serviço do firewall
+  ansible.builtin.set_fact:
+    firewall_service_groups: "{{ group_names | select('match', '^service_') | list | sort }}"
+
+- name: Exigir pelo menos um grupo de serviço
+  ansible.builtin.assert:
+    that:
+      - firewall_service_groups | length > 0
+    fail_msg: >-
+      {{ inventory_hostname }} não pertence a nenhum grupo service_*.
+      Declare o serviço no inventory/hosts.yml e configure sua política.
+
+- name: Exigir regras declaradas para cada grupo de serviço
+  ansible.builtin.assert:
+    that:
+      - >-
+        lookup('ansible.builtin.vars', 'firewall_policy_' ~ item,
+               default='__firewall_policy_missing__') != '__firewall_policy_missing__'
+    fail_msg: >-
+      Falta a política do grupo {{ item }}: crie
+      inventory/group_vars/{{ item }}.yml com firewall_policy_{{ item }}.
+      Nenhuma regra será aplicada neste host.
+  loop: "{{ firewall_service_groups }}"
+
+- name: Validar formato das políticas dos grupos
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', 'firewall_policy_' ~ item) is mapping
+      - lookup('ansible.builtin.vars', 'firewall_policy_' ~ item) | length > 0
+      - >-
+        lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).keys() | list |
+        difference(['host_ipv4_tcp', 'host_ipv4_udp', 'host_ipv6_tcp',
+                    'host_ipv6_udp', 'docker_ipv4_tcp', 'docker_ipv4_udp',
+                    'docker_ipv6_tcp', 'docker_ipv6_udp']) | length == 0
+    fail_msg: >-
+      Política inválida em inventory/group_vars/{{ item }}.yml.
+      Informe portas em host_ipv4_tcp/udp, host_ipv6_tcp/udp ou
+      docker_ipv4_tcp/udp, docker_ipv6_tcp/udp.
+  loop: "{{ firewall_service_groups }}"
+
+- name: Combinar portas públicas declaradas por grupo
+  ansible.builtin.set_fact:
+    firewall_host_public_ipv4_tcp_ports: >-
+      {{ (firewall_host_public_ipv4_tcp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('host_ipv4_tcp', [])) | unique | list }}
+    firewall_host_public_ipv4_udp_ports: >-
+      {{ (firewall_host_public_ipv4_udp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('host_ipv4_udp', [])) | unique | list }}
+    firewall_host_public_ipv6_tcp_ports: >-
+      {{ (firewall_host_public_ipv6_tcp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('host_ipv6_tcp', [])) | unique | list }}
+    firewall_host_public_ipv6_udp_ports: >-
+      {{ (firewall_host_public_ipv6_udp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('host_ipv6_udp', [])) | unique | list }}
+    firewall_docker_public_ipv4_tcp_ports: >-
+      {{ (firewall_docker_public_ipv4_tcp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('docker_ipv4_tcp', [])) | unique | list }}
+    firewall_docker_public_ipv4_udp_ports: >-
+      {{ (firewall_docker_public_ipv4_udp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('docker_ipv4_udp', [])) | unique | list }}
+    firewall_docker_public_ipv6_tcp_ports: >-
+      {{ (firewall_docker_public_ipv6_tcp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('docker_ipv6_tcp', [])) | unique | list }}
+    firewall_docker_public_ipv6_udp_ports: >-
+      {{ (firewall_docker_public_ipv6_udp_ports + lookup('ansible.builtin.vars', 'firewall_policy_' ~ item).get('docker_ipv6_udp', [])) | unique | list }}
+  loop: "{{ firewall_service_groups }}"
+
+- name: Exigir Docker ativo quando uma política publica portas de containers
+  ansible.builtin.assert:
+    that:
+      - >-
+        (firewall_manage_docker | bool)
+        or
+        (
+          (
+            firewall_docker_public_ipv4_tcp_ports
+            + firewall_docker_public_ipv4_udp_ports
+            + firewall_docker_public_ipv6_tcp_ports
+            + firewall_docker_public_ipv6_udp_ports
+          ) | length == 0
+        )
+    fail_msg: >-
+      Há portas Docker declaradas nos grupos de {{ inventory_hostname }},
+      mas firewall_manage_docker=false. Declare gerenciamento Docker no grupo
+      funcional do host antes de aplicar.
+
+- name: Exibir política efetiva sem alterar o firewall
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      public_interface: "{{ firewall_public_interface }}"
+      services: "{{ firewall_service_groups }}"
+      host_ipv4_tcp: "{{ firewall_host_public_ipv4_tcp_ports }}"
+      host_ipv4_udp: "{{ firewall_host_public_ipv4_udp_ports }}"
+      docker_ipv4_tcp: "{{ firewall_docker_public_ipv4_tcp_ports }}"
+      docker_ipv4_udp: "{{ firewall_docker_public_ipv4_udp_ports }}"
+      host_ipv6_tcp: "{{ firewall_host_public_ipv6_tcp_ports }}"
+      host_ipv6_udp: "{{ firewall_host_public_ipv6_udp_ports }}"
+      docker_ipv6_tcp: "{{ firewall_docker_public_ipv6_tcp_ports }}"
+      docker_ipv6_udp: "{{ firewall_docker_public_ipv6_udp_ports }}"
+
+- name: Verificar versão do iptables
+  ansible.builtin.command: iptables --version
+  changed_when: false
+  register: firewall_ipv4_backend
+
+- name: Verificar versão do ip6tables
+  ansible.builtin.command: ip6tables --version
+  changed_when: false
+  register: firewall_ipv6_backend
+
+- name: Verificar política INPUT IPv4 existente
+  ansible.builtin.command: iptables -S INPUT
+  changed_when: false
+  register: firewall_ipv4_input
+
+- name: Verificar política INPUT IPv6 existente
+  ansible.builtin.command: ip6tables -S INPUT
+  changed_when: false
+  register: firewall_ipv6_input
+
+- name: Exigir backend nft e políticas INPUT válidas
+  ansible.builtin.assert:
+    that:
+      - "'nf_tables' in firewall_ipv4_backend.stdout"
+      - "'nf_tables' in firewall_ipv6_backend.stdout"
+      - >-
+        '-P INPUT DROP' in firewall_ipv4_input.stdout_lines or
+        '-P INPUT ACCEPT' in firewall_ipv4_input.stdout_lines
+      - >-
+        '-P INPUT DROP' in firewall_ipv6_input.stdout_lines or
+        '-P INPUT ACCEPT' in firewall_ipv6_input.stdout_lines
+    fail_msg: >-
+      São necessários iptables/ip6tables no backend nft e uma política
+      INPUT válida (ACCEPT ou DROP) em cada família.
+
+- name: Consultar serviços locais
+  ansible.builtin.service_facts:
+
+- name: Evitar conflito entre mecanismos de persistência
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services.get('netfilter-persistent.service', {}).get('state', 'stopped') != 'running'
+      - ansible_facts.services.get('nftables.service', {}).get('state', 'stopped') != 'running'
+    fail_msg: >-
+      Outro gerenciador de firewall está ativo. Desative-o apenas após revisão
+      manual, sem usar a role para remover regras existentes.
+
+- name: Conferir que não existe rollback pendente
+  # Consulta um timer transitório, não disponível via service_facts.
+  ansible.builtin.command: systemctl is-active asteri-firewall-rollback.timer  # noqa: command-instead-of-module
+  changed_when: false
+  failed_when: false
+  register: firewall_prior_rollback
+
+- name: Exigir ausência de rollback anterior
+  ansible.builtin.assert:
+    that:
+      - firewall_prior_rollback.stdout != 'active'
+    fail_msg: >-
+      Existe rollback agendado. Inspecione systemctl status
+      asteri-firewall-rollback.timer antes de prosseguir.
+
+- name: Conferir ausência de snapshot de rollback pendente
+  ansible.builtin.stat:
+    path: "{{ firewall_rollback_policy_file }}"
+  register: firewall_previous_snapshot
+
+- name: Bloquear se existir snapshot de rollback anterior
+  ansible.builtin.assert:
+    that:
+      - not firewall_previous_snapshot.stat.exists
+    fail_msg: >-
+      Snapshot de INPUT ainda existe em {{ firewall_rollback_policy_file }}.
+      Não sobrescreva a política anterior: inspecione o rollback e remova o
+      arquivo manualmente somente após confirmar o estado do host.
+
+- name: Confirmar utilitário systemd-run
+  ansible.builtin.command: systemd-run --version
+  changed_when: false
+
+- name: Confirmar que Docker está ativo quando solicitado
+  when: firewall_manage_docker | bool
+  block:
+    - name: Verificar cadeia DOCKER-USER IPv4
+      ansible.builtin.command: iptables -S DOCKER-USER
+      changed_when: false
+
+    - name: Verificar cadeia DOCKER-USER IPv6
+      ansible.builtin.command: ip6tables -S DOCKER-USER
+      changed_when: false
+
+    - name: Exigir Docker ativo
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services.get('docker.service', {}).get('state', 'stopped') == 'running'

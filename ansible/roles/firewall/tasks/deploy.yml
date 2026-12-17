@@ -1,0 +1,190 @@
+---
+- name: Criar diretório dos scripts do firewall
+  ansible.builtin.file:
+    path: "{{ firewall_install_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Verificar se o atalho /srv/firewall já existe
+  ansible.builtin.stat:
+    path: "{{ firewall_shortcut_path }}"
+    follow: false
+  register: firewall_shortcut_stat
+
+- name: Impedir sobrescrita de caminho existente no atalho
+  ansible.builtin.assert:
+    that:
+      - >-
+        not firewall_shortcut_stat.stat.exists or
+        (
+          firewall_shortcut_stat.stat.islnk | default(false)
+          and firewall_shortcut_stat.stat.lnk_target | default('') == firewall_install_dir
+        )
+    fail_msg: >-
+      {{ firewall_shortcut_path }} já existe e não aponta para
+      {{ firewall_install_dir }}. Resolva manualmente antes de aplicar.
+
+- name: Criar atalho /srv/firewall para os scripts do firewall
+  ansible.builtin.file:
+    src: "{{ firewall_install_dir }}"
+    dest: "{{ firewall_shortcut_path }}"
+    state: link
+    force: false
+
+- name: Instalar script do firewall do host
+  ansible.builtin.template:
+    src: host.sh.j2
+    dest: "{{ firewall_install_dir }}/host.sh"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Instalar script do filtro Docker
+  ansible.builtin.template:
+    src: docker.sh.j2
+    dest: "{{ firewall_install_dir }}/docker.sh"
+    owner: root
+    group: root
+    mode: "0750"
+  when: firewall_manage_docker | bool
+
+- name: Instalar script de rollback
+  ansible.builtin.template:
+    src: rollback.sh.j2
+    dest: "{{ firewall_install_dir }}/rollback.sh"
+    owner: root
+    group: root
+    mode: "0750"
+
+# As units só são substituídas DEPOIS de aplicar e validar a nova política.
+# O rollback remove hooks próprios e restaura a política INPUT anterior.
+- name: Aplicar a política com rollback agendado
+  when: not ansible_check_mode
+  block:
+    - name: Capturar INPUT IPv4 imediatamente antes da aplicação
+      ansible.builtin.command: iptables -S INPUT
+      register: firewall_before_ipv4
+      changed_when: false
+
+    - name: Capturar INPUT IPv6 imediatamente antes da aplicação
+      ansible.builtin.command: ip6tables -S INPUT
+      register: firewall_before_ipv6
+      changed_when: false
+
+    - name: Salvar políticas INPUT anteriores para rollback
+      ansible.builtin.copy:
+        dest: "{{ firewall_rollback_policy_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          IPv4={{ (firewall_before_ipv4.stdout_lines | select('match', '^-P INPUT (ACCEPT|DROP)$') | first).split(' ')[-1] }}
+          IPv6={{ (firewall_before_ipv6.stdout_lines | select('match', '^-P INPUT (ACCEPT|DROP)$') | first).split(' ')[-1] }}
+
+    - name: Agendar rollback local independente da sessão SSH
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --unit=asteri-firewall-rollback
+          - "--on-active={{ firewall_rollback_seconds }}s"
+          - "{{ firewall_install_dir }}/rollback.sh"
+          - --restore-input-policies
+          - "{{ firewall_rollback_policy_file }}"
+      changed_when: true
+
+    - name: Aplicar o firewall do host
+      ansible.builtin.command: "{{ firewall_install_dir }}/host.sh"
+      register: firewall_host_application
+      changed_when: "'APPLIED=1' in firewall_host_application.stdout"
+
+    - name: Aplicar o filtro dos containers
+      ansible.builtin.command: "{{ firewall_install_dir }}/docker.sh"
+      register: firewall_docker_application
+      changed_when: "'APPLIED=1' in firewall_docker_application.stdout"
+      when: firewall_manage_docker | bool
+
+    - name: Validar conexão Ansible
+      ansible.builtin.wait_for_connection:
+        delay: 1
+        timeout: 35
+
+    - name: Verificar porta SSH a partir do controlador
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: "{{ ansible_port | default(22) }}"
+        connect_timeout: 5
+        timeout: 30
+      delegate_to: localhost
+      become: false
+
+    - name: Instalar a unit persistente do host
+      ansible.builtin.template:
+        src: asteri-firewall.service.j2
+        dest: /etc/systemd/system/asteri-firewall.service
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+
+    - name: Instalar a unit do Docker
+      ansible.builtin.template:
+        src: asteri-firewall-docker.service.j2
+        dest: /etc/systemd/system/asteri-firewall-docker.service
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      when: firewall_manage_docker | bool
+
+    - name: Atualizar units do systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Habilitar e validar execução do firewall do host
+      ansible.builtin.systemd_service:
+        name: asteri-firewall.service
+        state: restarted
+        enabled: true
+
+    - name: Habilitar e validar execução do firewall Docker
+      ansible.builtin.systemd_service:
+        name: asteri-firewall-docker.service
+        state: restarted
+        enabled: true
+      when: firewall_manage_docker | bool
+
+    - name: Validar SSH após habilitar as units
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: "{{ ansible_port | default(22) }}"
+        timeout: 30
+      delegate_to: localhost
+      become: false
+
+    - name: Cancelar rollback após validação
+      ansible.builtin.systemd_service:
+        name: asteri-firewall-rollback.timer
+        state: stopped
+
+    - name: Apagar snapshot depois de cancelar o rollback
+      ansible.builtin.file:
+        path: "{{ firewall_rollback_policy_file }}"
+        state: absent
+
+  rescue:
+    - name: Alertar sobre rollback independente
+      ansible.builtin.debug:
+        msg: >-
+          Aplicação interrompida. O timer asteri-firewall-rollback.timer
+          continuará ativo, removerá os hooks ASTERI e restaurará as
+          políticas INPUT originais do snapshot protegido em /run.
+          Não reinicie o host durante a janela de rollback;
+          verifique também as units systemd caso tenham sido atualizadas.
+
+    - name: Encerrar com falha sem cancelar o rollback
+      ansible.builtin.fail:
+        msg: >-
+          Firewall não confirmado. Inspecione o acesso e o timer no host
+          antes de tentar novamente.

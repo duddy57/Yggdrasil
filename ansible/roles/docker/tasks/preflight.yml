@@ -1,0 +1,131 @@
+---
+- name: Sondar ambiente completo (raw, somente leitura)
+  ansible.builtin.raw: >-
+    set -eu;
+    HAS_APTGET=0; command -v apt-get >/dev/null 2>&1 && HAS_APTGET=1;
+    HAS_PYTHON=0; command -v python3 >/dev/null 2>&1 && HAS_PYTHON=1;
+    HAS_DOCKER=0; command -v docker >/dev/null 2>&1 && HAS_DOCKER=1;
+    IS_SYSTEMD_PID1=0;
+    if [ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ]; then
+      IS_SYSTEMD_PID1=1;
+    fi;
+    CONFLICTS=$(dpkg -l 2>/dev/null \
+      | awk '/^ii/ && $2 ~ /^(docker\.io|docker-doc|docker-compose|docker-compose-v2|podman-docker|containerd|runc)$/ {print $2}' \
+      | tr '\n' ' ' || true);
+    echo "HAS_APTGET=${HAS_APTGET}";
+    echo "HAS_PYTHON=${HAS_PYTHON}";
+    echo "HAS_DOCKER=${HAS_DOCKER}";
+    echo "IS_SYSTEMD_PID1=${IS_SYSTEMD_PID1}";
+    echo "CONFLICTS=${CONFLICTS}";
+  register: docker_probe_result
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  tags: always
+
+- name: Derivar fatos da sondagem
+  ansible.builtin.set_fact:
+    docker_probe_has_aptget: "{{ 'HAS_APTGET=1' in docker_probe_result.stdout }}"
+    docker_probe_has_python: "{{ 'HAS_PYTHON=1' in docker_probe_result.stdout }}"
+    docker_probe_has_docker: "{{ 'HAS_DOCKER=1' in docker_probe_result.stdout }}"
+    docker_probe_is_systemd_pid1: "{{ 'IS_SYSTEMD_PID1=1' in docker_probe_result.stdout }}"
+    docker_probe_conflicts: >-
+      {{ (docker_probe_result.stdout_lines
+          | select('search', '^CONFLICTS=')
+          | first
+          | default('CONFLICTS='))
+         | regex_replace('^CONFLICTS=', '')
+         | split(' ')
+         | reject('match', '^$')
+         | list }}
+  tags: always
+
+- name: Abortar se apt-get estiver ausente
+  ansible.builtin.fail:
+    msg: >-
+      apt-get não encontrado. Este playbook requer Debian ou Ubuntu.
+  when: not docker_probe_has_aptget
+  tags: always
+
+- name: Exibir diagnóstico em modo check (sem Python)
+  ansible.builtin.debug:
+    msg: >-
+      Em modo --check: host sem Python não pode ser inspecionado
+      por módulos Ansible. Seria necessário instalar python3.
+      Sonda raw: {{ docker_probe_result.stdout | default('N/A') | replace('\n', ' ') }}.
+  when:
+    - ansible_check_mode
+    - not docker_probe_has_python
+  tags: always
+
+- name: Encerrar host em modo check sem Python
+  ansible.builtin.meta: end_host
+  when:
+    - ansible_check_mode
+    - not docker_probe_has_python
+  tags: always
+
+- name: Verificar systemd operacional (raw, antes de instalar Python via APT)
+  ansible.builtin.raw: >-
+    set -eu;
+    if [ "$(cat /proc/1/comm 2>/dev/null)" != "systemd" ]; then
+      echo "SYSTEMD_OK=0";
+      exit 0;
+    fi;
+    STATE=$(systemctl is-system-running 2>/dev/null || true);
+    case "${STATE}" in
+      running|degraded) echo "SYSTEMD_OK=1";;
+      *) echo "SYSTEMD_OK=0";;
+    esac;
+  register: docker_systemd_pre_check
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  tags: always
+
+- name: Abortar se Python estiver ausente mas Docker ou conflitos existirem
+  ansible.builtin.fail:
+    msg: >-
+      Python3 ausente no host, mas Docker já instalado ou pacotes conflitantes
+      detectados. Não é possível prosseguir sem Python para configuração.
+      Docker: {{ docker_probe_has_docker }}, Conflitos: {{ docker_probe_conflicts | join(', ') | default('nenhum') }}.
+      Remova Docker/pacotes conflitantes ou instale python3 manualmente.
+  when:
+    - not ansible_check_mode
+    - not docker_probe_has_python
+    - docker_probe_has_docker or (docker_probe_conflicts | length > 0)
+  tags: always
+
+- name: Garantir python3 instalado quando ambiente estiver limpo
+  ansible.builtin.raw: >-
+    set -eu;
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq;
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null;
+    echo "INSTALLED";
+  register: docker_raw_python_result
+  changed_when: "'INSTALLED' in docker_raw_python_result.stdout"
+  when:
+    - not ansible_check_mode
+    - not docker_probe_has_python
+    - not docker_probe_has_docker
+    - docker_probe_conflicts | length == 0
+    - "'SYSTEMD_OK=1' in docker_systemd_pre_check.stdout"
+  tags: always
+
+- name: Abortar se systemd não estiver operacional e Python for necessário
+  ansible.builtin.fail:
+    msg: >-
+      Python3 ausente e systemd não operacional. Não é possível instalar
+      Python via APT sem systemd funcional.
+      PID1 systemd: {{ docker_probe_is_systemd_pid1 }}.
+      systemd pre-check: {{ docker_systemd_pre_check.stdout | default('N/A') | replace('\n', ' ') }}.
+  when:
+    - not ansible_check_mode
+    - not docker_probe_has_python
+    - not (docker_probe_has_docker or (docker_probe_conflicts | length > 0))
+    - "'SYSTEMD_OK=1' not in docker_systemd_pre_check.stdout"
+  tags: always
+
+- name: Coletar fatos do sistema
+  ansible.builtin.setup:
+  tags: always

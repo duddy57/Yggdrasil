@@ -1,0 +1,4 @@
+---
+firewall_policy_service_netbird_p2p:
+  host_ipv4_udp:
+    - 51820

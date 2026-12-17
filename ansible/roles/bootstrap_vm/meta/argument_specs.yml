@@ -1,0 +1,37 @@
+---
+argument_specs:
+  main:
+    short_description: Prepara uma VM Debian/Ubuntu recém-criada via SSH público
+    description:
+      - Garante Python e pacotes base em imagens minimalistas, configura o
+        usuário humano de operações de forma não interativa via Ansible Vault
+        e instala o editor Helix multi-arquitetura (x86_64/aarch64) com SHA-256.
+    options:
+      bootstrap_vm_ssh_user:
+        type: str
+        default: azureuser
+        description: Usuário SSH inicial existente na imagem da VM.
+      bootstrap_vm_operations_user:
+        type: str
+        default: yon4n
+        description: Usuário humano de operações a ser criado/configurado.
+      bootstrap_vm_vault_file:
+        type: str
+        description: Caminho no controller para o arquivo Ansible Vault do bootstrap_vm.
+      bootstrap_vm_operations_password_hash:
+        type: str
+        default: ""
+        no_log: true
+        description: Hash criptográfico ($6$ ou $y$) da senha sudo do usuário de operações.
+      bootstrap_vm_allow_interactive_password:
+        type: bool
+        default: false
+        description: Permite prompt interativo de senha apenas quando explicitamente habilitado.
+      bootstrap_vm_helix_version:
+        type: str
+        default: 25.07.1
+        description: Versão semver do editor Helix a ser instalada.
+      bootstrap_vm_helix_sha256:
+        type: str
+        default: ""
+        description: Override opcional do hash SHA-256 (64 hex ou sha256:<hex>) do Helix.

@@ -1,0 +1,87 @@
+---
+# Ponto de entrada destrutivo dedicado. Não é importado por playbooks/swarm.yml
+# nem por playbooks/site.yml. O primeiro play realiza validação estritamente
+# local; o segundo play é serializado e restrito a um único host alvo.
+- name: Validar solicitação destrutiva de descomissionamento no Swarm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    swarm_decommission_target: "{{ lookup('ansible.builtin.env', 'SWARM_DECOMMISSION_TARGET', default='') | trim }}"
+    swarm_decommission_expected_cluster_id: "{{ lookup('ansible.builtin.env', 'SWARM_EXPECTED_CLUSTER_ID', default='') | trim }}"
+    swarm_decommission_expected_node_id: "{{ lookup('ansible.builtin.env', 'SWARM_EXPECTED_NODE_ID', default='') | trim }}"
+    swarm_remove_confirmation: "{{ lookup('ansible.builtin.env', 'SWARM_REMOVE_CONFIRMATION', default='') | trim }}"
+    swarm_decommission_mode: "{{ lookup('ansible.builtin.env', 'SWARM_DECOMMISSION_MODE', default='graceful') | trim }}"
+    swarm_force_data_loss_confirmation: "{{ lookup('ansible.builtin.env', 'SWARM_FORCE_DATA_LOSS_CONFIRMATION', default='') | trim }}"
+    swarm_single_manager_ack: "{{ lookup('ansible.builtin.env', 'SWARM_SINGLE_MANAGER_ACK', default='') | trim }}"
+    swarm_confirm_remove: false
+    swarm_allow_destructive_changes: false
+    swarm_force_data_loss_ack: false
+    swarm_allow_single_manager: false
+  tasks:
+    - name: Resolver e validar parâmetros da remoção destrutiva
+      ansible.builtin.assert:
+        that:
+          - swarm_decommission_target | length > 0
+          - swarm_decommission_target in groups['swarm']
+          - swarm_decommission_target not in (groups['swarm_bootstrap_manager'] | default([]))
+          - swarm_decommission_target in groups['swarm_managers'] or swarm_decommission_target in groups['swarm_workers']
+          - swarm_decommission_mode in ['graceful', 'force']
+          - swarm_decommission_controller | default('') | length > 0
+          - swarm_confirm_remove | bool
+          - swarm_allow_destructive_changes | bool
+          - swarm_remove_confirmation == 'REMOVE:' ~ swarm_decommission_target ~ ':' ~ swarm_decommission_expected_node_id
+        fail_msg: >-
+          A execução destrutiva é desabilitada por padrão. Forneça ambas as
+          confirmações explícitas e o token REMOVE:<host>:<NodeID> para o alvo selecionado.
+      vars:
+        swarm_decommission_controller: >-
+          {{ (groups['swarm_managers'] | default([])
+              | reject('equalto', swarm_decommission_target) | list | first) | default('') }}
+      no_log: true
+
+    - name: Armazenar solicitação validada para o play de alvo único
+      ansible.builtin.set_fact:
+        swarm_decommission_target: "{{ swarm_decommission_target }}"
+        swarm_decommission_controller: >-
+          {{ (groups['swarm_managers'] | default([])
+              | reject('equalto', swarm_decommission_target) | list | first) | default('') }}
+        swarm_decommission_expected_cluster_id: "{{ swarm_decommission_expected_cluster_id }}"
+        swarm_decommission_expected_node_id: "{{ swarm_decommission_expected_node_id }}"
+        swarm_remove_confirmation: "{{ swarm_remove_confirmation }}"
+        swarm_decommission_mode: "{{ swarm_decommission_mode }}"
+        swarm_confirm_remove: "{{ swarm_confirm_remove }}"
+        swarm_allow_destructive_changes: "{{ swarm_allow_destructive_changes }}"
+        swarm_force_data_loss_ack: "{{ swarm_force_data_loss_ack }}"
+        swarm_force_data_loss_confirmation: "{{ swarm_force_data_loss_confirmation }}"
+        swarm_allow_single_manager: "{{ swarm_allow_single_manager }}"
+        swarm_single_manager_ack: "{{ swarm_single_manager_ack }}"
+
+- name: Descomissionar exatamente um nó do Swarm
+  # Mantém o padrão de hosts estático para que o ansible-playbook valide o play
+  # antes da execução dos fatos em localhost. A pre_task encerra qualquer host
+  # diferente do alvo; serial: 1 garante mutação em alvo único.
+  hosts: swarm
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    swarm_action: decommission
+    swarm_decommission_target: "{{ hostvars['localhost'].swarm_decommission_target }}"
+    swarm_decommission_controller: "{{ hostvars['localhost'].swarm_decommission_controller }}"
+    swarm_decommission_expected_cluster_id: "{{ hostvars['localhost'].swarm_decommission_expected_cluster_id }}"
+    swarm_decommission_expected_node_id: "{{ hostvars['localhost'].swarm_decommission_expected_node_id }}"
+    swarm_remove_confirmation: "{{ hostvars['localhost'].swarm_remove_confirmation }}"
+    swarm_decommission_mode: "{{ hostvars['localhost'].swarm_decommission_mode }}"
+    swarm_confirm_remove: "{{ hostvars['localhost'].swarm_confirm_remove }}"
+    swarm_allow_destructive_changes: "{{ hostvars['localhost'].swarm_allow_destructive_changes }}"
+    swarm_force_data_loss_ack: "{{ hostvars['localhost'].swarm_force_data_loss_ack }}"
+    swarm_force_data_loss_confirmation: "{{ hostvars['localhost'].swarm_force_data_loss_confirmation }}"
+    swarm_allow_single_manager: "{{ hostvars['localhost'].swarm_allow_single_manager }}"
+    swarm_single_manager_ack: "{{ hostvars['localhost'].swarm_single_manager_ack }}"
+  pre_tasks:
+    - name: Encerrar hosts que não correspondem ao alvo validado
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != hostvars['localhost'].swarm_decommission_target
+  roles:
+    - role: swarm

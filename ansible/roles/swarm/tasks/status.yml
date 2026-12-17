@@ -1,0 +1,79 @@
+---
+- name: Ler estado local do Docker Swarm via CLI
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{% raw %}{{json .Swarm}}{% endraw %}"]
+  register: swarm_status
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Normalizar fatos locais do Swarm
+  ansible.builtin.set_fact:
+    swarm_local_state: "{{ (swarm_status.stdout | from_json).LocalNodeState }}"
+    swarm_local_cluster_id: "{{ ((swarm_status.stdout | from_json).Cluster | default({}, true)).ID | default('') }}"
+    swarm_local_node_id: "{{ (swarm_status.stdout | from_json).NodeID | default('') }}"
+    swarm_local_control_available: "{{ (swarm_status.stdout | from_json).ControlAvailable | default(false) | bool }}"
+  no_log: true
+
+- name: Recusar estados locais ambíguos
+  ansible.builtin.assert:
+    that:
+      - swarm_local_state in ['active', 'inactive']
+    fail_msg: Estado Swarm inesperado; investigue antes de continuar.
+
+- name: Exigir identidade esperada para qualquer nó ativo
+  ansible.builtin.assert:
+    that:
+      - swarm_expected_cluster_id | default('') | length > 0
+      - swarm_local_node_id | length > 0
+      - not (swarm_local_control_available | bool) or swarm_local_cluster_id == swarm_expected_cluster_id
+    fail_msg: Identidade local do Swarm não corresponde ao cluster esperado.
+  when: swarm_local_state == 'active'
+
+# Workers não expõem Cluster.ID localmente: confirmar o NodeID no manager.
+- name: Consultar identidade do manager de bootstrap para validar worker ativo
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{% raw %}{{json .Swarm}}{% endraw %}"]
+  delegate_to: "{{ swarm_join_source_manager }}"
+  register: swarm_worker_source
+  changed_when: false
+  check_mode: false
+  no_log: true
+  when: swarm_local_state == 'active' and not (swarm_local_control_available | bool)
+
+- name: Validar identidade do manager antes de consultar worker
+  ansible.builtin.assert:
+    that:
+      - (swarm_worker_source.stdout | from_json).ControlAvailable | bool
+      - (swarm_worker_source.stdout | from_json).Cluster.ID == swarm_expected_cluster_id
+  when: swarm_local_state == 'active' and not (swarm_local_control_available | bool)
+
+- name: Confirmar NodeID do worker no cluster esperado
+  ansible.builtin.command:
+    argv: [docker, node, inspect, "{{ swarm_local_node_id }}", --format, "{% raw %}{{.Spec.Role}}{% endraw %}"]
+  delegate_to: "{{ swarm_join_source_manager }}"
+  register: swarm_worker_membership
+  changed_when: false
+  check_mode: false
+  when: swarm_local_state == 'active' and not (swarm_local_control_available | bool)
+
+- name: Confirmar papel e registrar ClusterID validado do worker
+  ansible.builtin.assert:
+    that:
+      - swarm_worker_membership.stdout | trim == 'worker'
+  when: swarm_local_state == 'active' and not (swarm_local_control_available | bool)
+
+- name: Registrar identidade validada do worker
+  ansible.builtin.set_fact:
+    swarm_local_cluster_id: "{{ swarm_expected_cluster_id }}"
+  when: swarm_local_state == 'active' and not (swarm_local_control_available | bool)
+
+- name: Exibir estado local do Swarm
+  ansible.builtin.debug:
+    msg:
+      host: "{{ inventory_hostname }}"
+      state: "{{ swarm_local_state }}"
+      cluster_id: "{{ swarm_local_cluster_id }}"
+      node_id: "{{ swarm_local_node_id }}"
+      control_available: "{{ swarm_local_control_available }}"
+  when: swarm_action == 'status'

@@ -1,0 +1,5 @@
+---
+firewall_policy_service_public_web:
+  docker_ipv4_tcp:
+    - 80
+    - 443

@@ -1,0 +1,36 @@
+---
+# Interface ou IP anunciado pelo Docker Swarm. Como ansible_host usa FQDNs
+# NetBird (*.astrum.go) e o Docker Swarm exige IP literal ou nome de
+# interface em advertise_addr/data_path_addr, usa-se wt0 automaticamente quando
+# ansible_host não for um IPv4 literal.
+swarm_network_interface: wt0
+swarm_advertise_addr: >-
+  {{ ansible_host
+     if (ansible_host | default('') is match('^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'))
+     else swarm_network_interface }}
+swarm_data_path_addr: "{{ swarm_advertise_addr }}"
+swarm_manager_port: 2377
+swarm_manager_group: swarm_managers
+swarm_worker_group: swarm_workers
+swarm_bootstrap_group: swarm_bootstrap_manager
+swarm_join_source_manager: "{{ (groups[swarm_bootstrap_group] | default([]) | first) | default('') }}"
+swarm_join_source_addr: "{{ hostvars[swarm_join_source_manager].ansible_host | default('', true) }}"
+swarm_action: status
+# Vazio deliberadamente: qualquer operação sobre um Swarm já ativo/reutilizado
+# exige informar swarm_expected_cluster_id explicitamente.
+swarm_expected_cluster_id: ""
+swarm_decommission_drain_retries: 12
+swarm_decommission_drain_delay: 5
+
+# Padrões destrutivos deliberadamente inertes. O playbook destrutivo preenche
+# esses valores a partir da validação local em localhost.
+swarm_confirm_remove: false
+swarm_allow_destructive_changes: false
+swarm_remove_confirmation: ""
+swarm_decommission_mode: graceful
+swarm_decommission_expected_cluster_id: ""
+swarm_decommission_expected_node_id: ""
+swarm_force_data_loss_ack: false
+swarm_force_data_loss_confirmation: ""
+swarm_allow_single_manager: false
+swarm_single_manager_ack: ""

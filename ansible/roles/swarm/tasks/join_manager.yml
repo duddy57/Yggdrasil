@@ -1,0 +1,76 @@
+---
+- name: Validar origem do join
+  ansible.builtin.assert:
+    that:
+      - swarm_expected_cluster_id | default('') | length > 0
+      - swarm_join_source_manager in groups[swarm_manager_group]
+      - swarm_join_source_addr | length > 0
+
+- name: Consultar manager de origem via CLI
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{% raw %}{{json .Swarm}}{% endraw %}"]
+  delegate_to: "{{ swarm_join_source_manager }}"
+  register: swarm_source_status
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Validar identidade do manager de origem
+  ansible.builtin.assert:
+    that:
+      - (swarm_source_status.stdout | from_json).LocalNodeState == 'active'
+      - (swarm_source_status.stdout | from_json).ControlAvailable | bool
+      - (swarm_source_status.stdout | from_json).Cluster.ID == swarm_expected_cluster_id
+
+- name: Recusar alteração implícita do papel de nó ativo
+  ansible.builtin.assert:
+    that:
+      - swarm_local_cluster_id == swarm_expected_cluster_id
+      - (swarm_local_control_available | bool) == true
+    fail_msg: Nó ativo pertence a outro cluster ou possui papel diferente.
+  when: swarm_local_state == 'active'
+
+- name: Obter token de manager somente após validar o cluster
+  ansible.builtin.command:
+    argv: [docker, swarm, join-token, -q, manager]
+  delegate_to: "{{ swarm_join_source_manager }}"
+  register: swarm_join_token
+  changed_when: false
+  no_log: true
+  when: swarm_local_state == 'inactive' and not ansible_check_mode
+
+- name: Validar presença do token
+  ansible.builtin.assert:
+    that:
+      - swarm_join_token.stdout | trim | length > 0
+  no_log: true
+  when: swarm_local_state == 'inactive' and not ansible_check_mode
+
+- name: Integrar ao Docker Swarm como manager
+  ansible.builtin.command:
+    argv:
+      - docker
+      - swarm
+      - join
+      - --token
+      - "{{ swarm_join_token.stdout | trim }}"
+      - --advertise-addr
+      - "{{ swarm_advertise_addr }}"
+      - --data-path-addr
+      - "{{ swarm_data_path_addr }}"
+      - "{{ swarm_join_source_addr }}:{{ swarm_manager_port }}"
+  no_log: true
+  changed_when: true
+  when: swarm_local_state == 'inactive' and not ansible_check_mode
+
+- name: Verificar entrada no cluster solicitado
+  ansible.builtin.include_tasks: status.yml
+  when: not ansible_check_mode
+
+- name: Confirmar papel e identidade após join
+  ansible.builtin.assert:
+    that:
+      - swarm_local_state == 'active'
+      - swarm_local_cluster_id == swarm_expected_cluster_id
+      - (swarm_local_control_available | bool) == true
+  when: not ansible_check_mode

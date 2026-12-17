@@ -1,0 +1,142 @@
+---
+# O inventário auxiliar é obrigatório. Exemplo:
+# ansible-playbook -i inventory/onboarding.yml playbooks/netbird.yml --limit <host>
+- name: Registrar host pré-declarado no inventário de onboarding
+  hosts: onboarding
+  become: true
+  gather_facts: true
+  serial: 1
+  any_errors_fatal: true
+
+  pre_tasks:
+    - name: Validar que o alvo veio do inventário de onboarding
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in groups['onboarding']
+          - ansible_host | default('') | length > 0
+        fail_msg: >-
+          O alvo deve ser pré-declarado em inventory/onboarding.yml com um
+          ansible_host acessível pela rede pública. Use -i
+          inventory/onboarding.yml explicitamente.
+
+    - name: Validar grupos para promoção manual
+      ansible.builtin.assert:
+        that:
+          - onboarding_promotion_groups is sequence
+          - onboarding_promotion_groups is not string
+          - onboarding_promotion_groups | length > 0
+        fail_msg: onboarding_promotion_groups deve conter ao menos um grupo.
+
+  roles:
+    - role: netbird
+
+- name: Validar acesso somente leitura pelo FQDN NetBird
+  hosts: onboarding
+  become: false
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  vars:
+    netbird_known_hosts_directory: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh"
+    netbird_known_hosts_file: "{{ netbird_known_hosts_directory }}/known_hosts_ansible"
+
+  tasks:
+    - name: Confirmar identidade publicada antes da validação SSH
+      ansible.builtin.assert:
+        that:
+          - netbird_fqdn is defined
+          - (netbird_fqdn | lower) == (netbird_expected_fqdn | lower)
+        fail_msg: O FQDN NetBird esperado não foi publicado; a validação não pode prosseguir.
+      when: not ansible_check_mode
+
+    - name: Validar chave SSH previamente registrada para o FQDN
+      ansible.builtin.assert:
+        that:
+          - >-
+            (ssh_host_public_key | default('')) is match(
+            '^ssh-ed25519 [A-Za-z0-9+/]{68}(?: [^\r\n]*)?$'
+            )
+        fail_msg: Informe a chave pública Ed25519 confiável em ssh_host_public_key antes de validar o FQDN.
+      when: not ansible_check_mode
+
+    - name: Conferir formato da chave com OpenSSH no controlador
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -l
+          - -f
+          - /dev/stdin
+        stdin: "{{ ssh_host_public_key }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Garantir diretório SSH privado no controlador
+      ansible.builtin.file:
+        path: "{{ netbird_known_hosts_directory }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
+
+    - name: Criar arquivo de chaves SSH sem substituir entradas existentes
+      ansible.builtin.copy:
+        dest: "{{ netbird_known_hosts_file }}"
+        content: ''
+        force: false
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
+
+    - name: Registrar chave SSH confiável do FQDN no controlador
+      ansible.builtin.known_hosts:
+        path: "{{ netbird_known_hosts_file }}"
+        name: "{{ netbird_fqdn }}"
+        key: "{{ netbird_fqdn }} {{ ssh_host_public_key.split()[:2] | join(' ') }}"
+        state: present
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
+
+    - name: Aguardar SSH pelo FQDN NetBird sem alterar o host
+      ansible.builtin.wait_for_connection:
+        delay: 2
+        timeout: 120
+      vars:
+        ansible_host: "{{ netbird_fqdn }}"
+      when: not ansible_check_mode
+
+    - name: Validar sudo não interativo pelo FQDN NetBird
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - "true"
+      changed_when: false
+      vars:
+        ansible_host: "{{ netbird_fqdn }}"
+      when: not ansible_check_mode
+
+    - name: Confirmar validação obrigatória pelo FQDN NetBird
+      ansible.builtin.debug:
+        msg: SSH e sudo foram validados em modo somente leitura pelo FQDN {{ netbird_fqdn }}.
+      when: not ansible_check_mode
+
+    - name: Exibir dados para promoção manual em inventory/hosts.yml
+      ansible.builtin.debug:
+        msg:
+          - "Onboarding NetBird concluído para {{ inventory_hostname }}."
+          - "Não houve escrita em nenhum inventário."
+          - "Promoção manual exigida em inventory/hosts.yml:"
+          - "  {{ inventory_hostname }}:"
+          - "    ansible_host: {{ netbird_fqdn }}"
+          - "    ansible_user: {{ ansible_user | default('ansible') }}"
+          - "    docker_root: {{ onboarding_promotion_docker_root | default('/srv/docker') }}"
+          - "    groups: {{ onboarding_promotion_groups | to_json }}"
+          - >-
+            Confirme que o FQDN {{ netbird_fqdn }} resolve no controller antes
+            de copiar os dados para inventory/hosts.yml.
+      when: not ansible_check_mode

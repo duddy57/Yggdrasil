@@ -1,0 +1,61 @@
+---
+- name: Verificar configuração existente do daemon Docker
+  ansible.builtin.stat:
+    path: /etc/docker/daemon.json
+  register: docker_daemon_config_stat
+
+- name: Ler configuração existente do daemon Docker
+  ansible.builtin.slurp:
+    src: /etc/docker/daemon.json
+  register: docker_daemon_config_slurp
+  when: docker_daemon_config_stat.stat.exists
+
+- name: Interpretar configuração existente do daemon Docker
+  ansible.builtin.set_fact:
+    docker_daemon_config_current: >-
+      {{ (docker_daemon_config_slurp.content | b64decode | from_json)
+         if docker_daemon_config_stat.stat.exists else {} }}
+
+- name: Validar configuração existente e driver de logging
+  ansible.builtin.assert:
+    that:
+      - docker_daemon_config_current is mapping
+      - docker_daemon_config_current['log-driver'] is not defined or docker_daemon_config_current['log-driver'] == 'json-file'
+      - docker_daemon_config_current['log-opts'] is not defined or docker_daemon_config_current['log-opts'] is mapping
+    fail_msg: >-
+      daemon.json deve ser um objeto JSON com log-opts objeto; um log-driver
+      existente diferente de json-file exige decisão explícita antes da alteração.
+
+- name: Mesclar opções de logging mantendo as outras configurações
+  ansible.builtin.set_fact:
+    docker_daemon_config_desired: >-
+      {{ docker_daemon_config_current | combine({
+           'log-driver': 'json-file',
+           'log-opts': (docker_daemon_config_current['log-opts'] | default({}))
+                       | combine(docker_logging_options)
+         }) }}
+
+- name: Criar diretório da configuração do daemon Docker
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: not docker_daemon_config_stat.stat.exists or docker_daemon_config_current != docker_daemon_config_desired
+
+- name: Gravar configuração validada do daemon Docker
+  ansible.builtin.copy:
+    content: "{{ docker_daemon_config_desired | to_nice_json }}\n"
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+    backup: "{{ docker_daemon_config_stat.stat.exists }}"
+    validate: "dockerd --validate --config-file %s"
+  when: >-
+    not docker_daemon_config_stat.stat.exists
+    or docker_daemon_config_current != docker_daemon_config_desired
+    or docker_daemon_config_stat.stat.pw_name | default('') != 'root'
+    or docker_daemon_config_stat.stat.gr_name | default('') != 'root'
+    or docker_daemon_config_stat.stat.mode | default('') != '0644'

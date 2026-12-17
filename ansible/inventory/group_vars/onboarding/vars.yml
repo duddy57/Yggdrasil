@@ -1,0 +1,8 @@
+---
+netbird_approved_hostname_domain: netbird.cloud
+# Sugestão para promoção manual; não habilita firewall.
+onboarding_promotion_groups:
+  - standalone
+  - periphery
+  - netbird_peers
+  - alloy

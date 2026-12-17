@@ -1,0 +1,4 @@
+---
+firewall_policy_service_netbird_control:
+  docker_ipv4_udp:
+    - 3478

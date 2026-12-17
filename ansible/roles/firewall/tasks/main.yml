@@ -1,0 +1,6 @@
+---
+- name: Validar pré-requisitos do firewall
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Instalar e aplicar política de firewall com rollback
+  ansible.builtin.import_tasks: deploy.yml

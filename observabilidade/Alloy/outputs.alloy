@@ -1,0 +1,29 @@
+// -----------------------------------------------------------------------------
+// Shared telemetry destinations
+// -----------------------------------------------------------------------------
+
+loki.write "default" {
+  external_labels = {
+    host_name              = sys.env("HOST_NAME"),
+    deployment_environment = "production",
+    site                   = "sperium",
+    collector              = "alloy",
+  }
+
+  endpoint {
+    url = "http://" + sys.env("MONITORING_CENTRAL_IP") + ":3100/loki/api/v1/push"
+  }
+}
+
+prometheus.remote_write "prometheus" {
+  external_labels = {
+    host_name              = sys.env("HOST_NAME"),
+    deployment_environment = "production",
+    site                   = "sperium",
+    collector              = "alloy",
+  }
+
+  endpoint {
+    url = "http://" + sys.env("MONITORING_CENTRAL_IP") + ":9090/api/v1/write"
+  }
+}

@@ -1,0 +1,22 @@
+---
+# A role só atua com -e firewall_apply=true; lote usa preflight geral e serial: 1.
+firewall_apply: false
+firewall_public_interface: ""
+firewall_manage_docker: false
+firewall_ipv4_vpn_interfaces: []
+firewall_ipv6_vpn_interfaces: []
+firewall_host_public_ipv4_tcp_ports: []
+firewall_host_public_ipv4_udp_ports: []
+firewall_host_public_ipv6_tcp_ports: []
+firewall_host_public_ipv6_udp_ports: []
+firewall_docker_public_ipv4_tcp_ports: []
+firewall_docker_public_ipv4_udp_ports: []
+firewall_docker_public_ipv6_tcp_ports: []
+firewall_docker_public_ipv6_udp_ports: []
+firewall_docker_ipv4_vpn_interfaces: []
+firewall_docker_ipv6_vpn_interfaces: []
+firewall_rollback_seconds: 300
+firewall_install_dir: /usr/local/libexec/asteri-firewall
+firewall_shortcut_path: /srv/firewall
+# Somente temporário (tmpfs). Não alterar para um local acessível por outros usuários.
+firewall_rollback_policy_file: /run/asteri-firewall-input-policy

@@ -1,0 +1,38 @@
+---
+name: Validação Estática Ansible
+
+"on":
+  push: {}
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Inventário, sintaxe, legado e ansible-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - name: Baixar código-fonte
+        uses: actions/checkout@v7.0.1
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Instalar Python compatível
+        run: uv python install 3.12
+
+      - name: Sincronizar dependências Python e ansible-lint
+        run: uv sync --locked --dev
+
+      - name: Instalar coleções do Ansible Galaxy
+        run: uv run ansible-galaxy collection install -r requirements.yml
+
+      - name: Executar suíte de validação estática
+        run: ./scripts/validate.sh

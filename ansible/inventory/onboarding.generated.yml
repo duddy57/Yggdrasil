@@ -1,0 +1,11 @@
+# Generated from Terraform public_ips; onboarding only. Review DNS and SSH host keys before connecting.
+all:
+  children:
+    onboarding:
+      hosts:
+        asgard:
+          ansible_host: 129.146.68.221
+        muspelheim:
+          ansible_host: 129.153.75.2
+        niflheim:
+          ansible_host: 158.101.44.155

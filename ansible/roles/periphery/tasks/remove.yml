@@ -1,0 +1,36 @@
+---
+- name: Consultar estado dos serviços
+  ansible.builtin.service_facts:
+
+- name: Parar e desabilitar o serviço Periphery
+  ansible.builtin.systemd_service:
+    name: periphery
+    state: stopped
+    enabled: false
+  when: ansible_facts.services['periphery.service'] is defined
+
+- name: Remover binário do Periphery
+  ansible.builtin.file:
+    path: /usr/local/bin/periphery
+    state: absent
+
+- name: Remover unidades systemd do Periphery
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/periphery.service
+    - /lib/systemd/system/periphery.service
+
+- name: Remover configuração e chaves de identidade do Periphery
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ periphery_root_directory }}/periphery.config.toml"
+    - "{{ periphery_root_directory }}/keys/periphery.key"
+    - "{{ periphery_root_directory }}/keys/periphery.pub"
+
+- name: Recarregar systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true

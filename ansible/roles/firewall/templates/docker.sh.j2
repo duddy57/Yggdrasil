@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Executar somente depois do Docker. Não alterar regras DOCKER-* dele.
+# Regras antigas adicionais em DOCKER-USER são PRESERVADAS.
+updated=0
+
+install_family() {
+  local tool="$1"
+  local family="$2"
+  local a="ASTERI-D-A"
+  local b="ASTERI-D-B"
+  local active=""
+  local next=""
+
+  "$tool" -w 5 -S DOCKER-USER >/dev/null
+
+  if "$tool" -w 5 -C DOCKER-USER -j "$a" 2>/dev/null; then
+    active="$a"
+    next="$b"
+  fi
+  if "$tool" -w 5 -C DOCKER-USER -j "$b" 2>/dev/null; then
+    if [[ -n "$active" ]]; then
+      echo "ERRO: múltiplos hooks ASTERI em DOCKER-USER ($tool)" >&2
+      return 1
+    fi
+    active="$b"
+    next="$a"
+  fi
+  if [[ -z "$next" ]]; then
+    next="$a"
+  fi
+
+  if ! "$tool" -w 5 -S "$next" >/dev/null 2>&1; then
+    "$tool" -w 5 -N "$next"
+  fi
+  "$tool" -w 5 -F "$next"
+  "$tool" -w 5 -A "$next" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+
+  if [[ "$family" == "4" ]]; then
+    :
+{% for iface in firewall_docker_ipv4_vpn_interfaces %}
+    "$tool" -w 5 -A "$next" -i {{ iface | quote }} -j RETURN
+{% endfor %}
+{% for port in firewall_docker_public_ipv4_tcp_ports %}
+    "$tool" -w 5 -A "$next" -i {{ firewall_public_interface | quote }} -p tcp -m conntrack --ctorigdstport {{ port }} -j RETURN
+{% endfor %}
+{% for port in firewall_docker_public_ipv4_udp_ports %}
+    "$tool" -w 5 -A "$next" -i {{ firewall_public_interface | quote }} -p udp -m conntrack --ctorigdstport {{ port }} -j RETURN
+{% endfor %}
+  else
+    :
+{% for iface in firewall_docker_ipv6_vpn_interfaces %}
+    "$tool" -w 5 -A "$next" -i {{ iface | quote }} -j RETURN
+{% endfor %}
+{% for port in firewall_docker_public_ipv6_tcp_ports %}
+    "$tool" -w 5 -A "$next" -i {{ firewall_public_interface | quote }} -p tcp -m conntrack --ctorigdstport {{ port }} -j RETURN
+{% endfor %}
+{% for port in firewall_docker_public_ipv6_udp_ports %}
+    "$tool" -w 5 -A "$next" -i {{ firewall_public_interface | quote }} -p udp -m conntrack --ctorigdstport {{ port }} -j RETURN
+{% endfor %}
+  fi
+
+  "$tool" -w 5 -A "$next" -i {{ firewall_public_interface | quote }} -j DROP
+  "$tool" -w 5 -A "$next" -j RETURN
+
+  if [[ -n "$active" ]] && diff -q \
+      <("$tool" -w 5 -S "$active" | sed "s/$active/ASTERI-OWNED/g") \
+      <("$tool" -w 5 -S "$next" | sed "s/$next/ASTERI-OWNED/g") >/dev/null; then
+    return 0
+  fi
+
+  "$tool" -w 5 -I DOCKER-USER 1 -j "$next"
+  if [[ -n "$active" ]]; then
+    "$tool" -w 5 -D DOCKER-USER -j "$active"
+  fi
+  updated=1
+}
+
+install_family iptables 4
+install_family ip6tables 6
+echo "APPLIED=$updated"

@@ -1,0 +1,57 @@
+---
+argument_specs:
+  main:
+    short_description: Gerencia o ciclo de vida declarativo do agente Komodo Periphery
+    description:
+      - Instala, atualiza, re-onboarda ou remove o Komodo Periphery com verificação
+        obrigatória de SHA-256 e credenciais protegidas via Ansible Vault.
+    options:
+      periphery_operation:
+        type: str
+        default: install
+        choices:
+          - install
+          - upgrade
+          - configure
+          - reonboard
+          - remove
+        description: Operação a ser executada pela role.
+      periphery_core_host:
+        type: str
+        description: Host privado do Komodo Core usado no preflight TCP.
+      periphery_core_port:
+        type: int
+        default: 9120
+        description: Porta TCP privada do Komodo Core usada no preflight.
+      periphery_confirm_remove:
+        type: bool
+        default: false
+        description: Confirmação obrigatória para remover o agente Periphery.
+      periphery_root_directory:
+        type: str
+        default: /etc/komodo
+        description: Diretório raiz da configuração e dados do Periphery.
+      periphery_default_version:
+        type: str
+        default: 2.3.4
+        description: Versão padrão fixada com hashes SHA-256 conhecidos.
+      periphery_target_version:
+        type: str
+        description: Versão semver X.Y.Z desejada do binário Periphery.
+      periphery_binary_checksum:
+        type: str
+        default: ""
+        description: Override opcional do checksum no formato sha256:<hex>.
+      periphery_vault_file:
+        type: str
+        description: Caminho no controller para o arquivo Ansible Vault do Periphery.
+      periphery_core_address:
+        type: str
+        description: URL do Komodo Core quando sobrescrita fora do Vault.
+      periphery_onboarding_key:
+        type: str
+        no_log: true
+        description: Chave de onboarding quando sobrescrita fora do Vault.
+      periphery_confirm_reonboard:
+        type: bool
+        description: Confirmação booleana obrigatória para a operação reonboard.

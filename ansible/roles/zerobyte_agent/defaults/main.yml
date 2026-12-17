@@ -1,0 +1,27 @@
+---
+zerobyte_agent_controller: https://zerobyte.astrum.app.br
+zerobyte_agent_version: v0.46.0
+zerobyte_agent_roots:
+  - "{{ docker_root | default('/srv/docker') }}/volumes"
+# Pastas adicionais: autorizar somente quando existirem como diretórios reais.
+zerobyte_agent_optional_roots:
+  - /srv/backups
+  - "{{ docker_root | default('/srv/docker') }}/secrets"
+  - "{{ docker_root | default('/srv/docker') }}/env_files"
+  - "{{ docker_root | default('/srv/docker') }}/config"
+  - /srv/scripts
+zerobyte_agent_binary: /usr/local/bin/zerobyte-agent
+zerobyte_agent_config: /var/lib/zerobyte-agent/agent.json
+zerobyte_agent_unit: /etc/systemd/system/zerobyte-agent.service
+# Checksums publicados na release oficial v0.46.0.
+zerobyte_agent_release_assets:
+  v0.46.0:
+    x86_64:
+      name: zerobyte-agent-linux-x64
+      checksum: sha256:4a260edd17fceff2fc9fae1e097c21ecc5c2914746a2ba06a99b7dacc181dd9c
+    aarch64:
+      name: zerobyte-agent-linux-arm64
+      checksum: sha256:d3a87f67b513b778a1a3dcd24202d6da6527fa2f1e87d1484079ec386b816249
+# Opcional: fornecer códigos descartáveis por host via vars protegidas (Vault).
+# Por padrão, solicita o código interativamente apenas para novos agentes.
+zerobyte_agent_enrollment_codes: {}

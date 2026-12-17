@@ -1,0 +1,7 @@
+---
+- name: Configurar swap nas VMs OCI de baixa memória
+  hosts: low_memory
+  gather_facts: true
+  become: true
+  roles:
+    - swap

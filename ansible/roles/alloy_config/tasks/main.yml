@@ -1,0 +1,51 @@
+---
+- name: Verificar diretório de configuração existente do Alloy
+  ansible.builtin.stat:
+    path: /etc/alloy/conf.d
+  register: alloy_config_dir
+
+- name: Localizar configurações Alloy já presentes
+  ansible.builtin.find:
+    paths: /etc/alloy/conf.d
+    patterns: "*.alloy"
+    hidden: true
+    file_type: any
+    recurse: false
+  register: alloy_config_existing_configs
+  when: alloy_config_dir.stat.isdir | default(false)
+
+- name: Recusar configurações Alloy herdadas antes de copiar o perfil base
+  ansible.builtin.assert:
+    that:
+      - alloy_config_legacy_configs | length == 0
+    fail_msg: >-
+      /etc/alloy/conf.d contém configurações Alloy herdadas:
+      {{ alloy_config_legacy_configs | join(', ') }}.
+      Migre ou remova esses arquivos manualmente antes de executar este playbook;
+      nenhum arquivo existente será removido automaticamente.
+  vars:
+    alloy_config_legacy_configs: >-
+      {{ alloy_config_existing_configs.files | default([])
+         | rejectattr('path', 'equalto', '/etc/alloy/conf.d/node-base.alloy')
+         | map(attribute='path') | list }}
+
+- name: Criar diretórios de configuração e dados do Alloy
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - path: /etc/alloy/conf.d
+      mode: "0755"
+    - path: /var/lib/alloy/data
+      mode: "0755"
+
+- name: Copiar apenas o perfil base do Alloy do repositório
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../observabilidade/alloy/node-base.alloy"
+    dest: /etc/alloy/conf.d/node-base.alloy
+    owner: root
+    group: root
+    mode: "0644"

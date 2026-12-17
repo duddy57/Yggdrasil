@@ -1,0 +1,11 @@
+[Unit]
+Description=Asteri Docker firewall (DOCKER-USER, iptables-nft)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart={{ firewall_install_dir }}/docker.sh
+
+[Install]
+WantedBy=docker.service

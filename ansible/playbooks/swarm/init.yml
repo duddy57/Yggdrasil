@@ -1,0 +1,16 @@
+---
+- name: Inicializar manager de bootstrap do Swarm
+  hosts: swarm_bootstrap_manager
+  become: true
+  gather_facts: false
+  vars:
+    swarm_action: init
+    swarm_expected_cluster_id: "{{ lookup('ansible.builtin.env', 'SWARM_EXPECTED_CLUSTER_ID', default='') | trim }}"
+  pre_tasks:
+    - name: Exigir exatamente um manager de bootstrap no inventário
+      ansible.builtin.assert:
+        that:
+          - groups['swarm_bootstrap_manager'] | default([]) | length == 1
+        fail_msg: O grupo swarm_bootstrap_manager deve conter exatamente um host.
+  roles:
+    - role: swarm

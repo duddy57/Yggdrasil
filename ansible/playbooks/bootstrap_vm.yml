@@ -1,0 +1,136 @@
+---
+- name: Validar parâmetros do bootstrap público de VM
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bootstrap_vm_name: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_VM_NAME', default='') | trim }}"
+    bootstrap_public_address: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_PUBLIC_ADDRESS', default='') | trim }}"
+    bootstrap_ssh_user: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_USER', default='') | trim }}"
+    bootstrap_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_PRIVATE_KEY_FILE', default='') | trim }}"
+    bootstrap_automation_user: "{{ lookup('ansible.builtin.env', 'ANSIBLE_AUTOMATION_USER', default='ansible') | trim }}"
+    bootstrap_automation_public_key: "{{ lookup('ansible.builtin.env', 'ANSIBLE_AUTOMATION_PUBLIC_KEY', default='') | trim }}"
+    bootstrap_ssh_host_public_key: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_HOST_PUBLIC_KEY', default='') | trim }}"
+  tasks:
+    - name: Validar nome do host em BOOTSTRAP_VM_NAME
+      ansible.builtin.assert:
+        that:
+          - bootstrap_vm_name | length > 0
+          - bootstrap_vm_name is match('^[a-z][a-z0-9-]{0,63}$')
+        fail_msg: BOOTSTRAP_VM_NAME é obrigatório e deve ser um hostname em letras minúsculas válido.
+
+    - name: Validar endereço público em BOOTSTRAP_PUBLIC_ADDRESS
+      ansible.builtin.assert:
+        that:
+          - bootstrap_public_address | length > 0
+          - bootstrap_public_address | length <= 255
+          - bootstrap_public_address is match('^[A-Za-z0-9._:/-]+$')
+        fail_msg: BOOTSTRAP_PUBLIC_ADDRESS é obrigatório e não pode conter espaços.
+
+    - name: Validar usuário SSH inicial
+      ansible.builtin.assert:
+        that:
+          - bootstrap_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+        fail_msg: BOOTSTRAP_SSH_USER é obrigatório e deve ser o usuário Linux inicial da imagem OCI.
+
+    - name: Validar dados da conta de automação
+      ansible.builtin.assert:
+        that:
+          - bootstrap_automation_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - bootstrap_automation_public_key | length > 0
+          - >-
+            bootstrap_automation_public_key is match(
+            '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|'
+            ~ 'sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) \S+'
+            )
+        fail_msg: ANSIBLE_AUTOMATION_PUBLIC_KEY deve ser uma chave pública SSH válida.
+      no_log: true
+
+    - name: Exigir a chave pública do servidor obtida por canal confiável
+      ansible.builtin.assert:
+        that: >-
+          bootstrap_ssh_host_public_key is match('^ssh-ed25519 [A-Za-z0-9+/]{68}(?: [^\r\n]*)?$')
+        fail_msg: Informe a chave pública Ed25519 do servidor em BOOTSTRAP_SSH_HOST_PUBLIC_KEY.
+
+    - name: Verificar arquivo de chave privada SSH inicial quando informado
+      ansible.builtin.stat:
+        path: "{{ bootstrap_ssh_private_key_file }}"
+      register: bootstrap_ssh_private_key_stat
+      when: bootstrap_ssh_private_key_file | length > 0
+      no_log: true
+
+    - name: Validar arquivo de chave privada SSH inicial
+      ansible.builtin.assert:
+        that:
+          - bootstrap_ssh_private_key_stat.stat.exists
+          - bootstrap_ssh_private_key_stat.stat.isreg
+        fail_msg: BOOTSTRAP_SSH_PRIVATE_KEY_FILE deve apontar para um arquivo regular existente.
+      when: bootstrap_ssh_private_key_file | length > 0
+      no_log: true
+
+- name: Registrar acesso público transitório em memória
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bootstrap_public_address: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_PUBLIC_ADDRESS') | trim }}"
+    bootstrap_ssh_user: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_USER', default='') | trim }}"
+    bootstrap_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_PRIVATE_KEY_FILE', default='') | trim }}"
+    bootstrap_ssh_host_public_key: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_HOST_PUBLIC_KEY') | trim }}"
+    bootstrap_known_hosts_file: >-
+      {{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts_bootstrap_{{
+        [bootstrap_public_address, bootstrap_ssh_host_public_key.split()[:2]] | to_json | hash('sha256') }}
+  tasks:
+    - name: Garantir o diretório SSH local
+      ansible.builtin.file:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh"
+        state: directory
+        mode: '0700'
+      when: not ansible_check_mode
+
+    - name: Instalar atomicamente a chave SSH do bootstrap
+      ansible.builtin.copy:
+        dest: "{{ bootstrap_known_hosts_file }}"
+        content: "{{ bootstrap_public_address }} {{ bootstrap_ssh_host_public_key.split()[:2] | join(' ') }}\n"
+        mode: '0600'
+        validate: ssh-keygen -l -f %s
+      when: not ansible_check_mode
+
+    - name: Criar host transitório bootstrap_public
+      ansible.builtin.add_host:
+        name: bootstrap_public
+        ansible_host: "{{ bootstrap_public_address }}"
+        ansible_user: "{{ bootstrap_ssh_user }}"
+        ansible_ssh_private_key_file: >-
+          {{ bootstrap_ssh_private_key_file if bootstrap_ssh_private_key_file | length > 0 else omit }}
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=yes
+          -o UserKnownHostsFile={{ bootstrap_known_hosts_file | quote }}
+          -o GlobalKnownHostsFile=none
+          -o KnownHostsCommand=none
+          -o VerifyHostKeyDNS=no
+          -o UpdateHostKeys=no
+        ansible_ssh_args: "-o ControlMaster=no -o ControlPath=none"
+        ansible_python_interpreter: /usr/bin/python3
+        groups: bootstrap_public
+      when: not ansible_check_mode
+
+- name: Preparar VM via SSH público e provisionar conta de automação
+  hosts: bootstrap_public
+  become: true
+  gather_facts: false
+  vars:
+    bootstrap_vm_ssh_user: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_SSH_USER', default='azureuser') | trim }}"
+    bootstrap_vm_operations_user: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_OPERATIONS_USER', default='yon4n') | trim }}"
+    bootstrap_vm_operations_password_hash: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_OPERATIONS_PASSWORD_HASH', default='') | trim }}"
+    bootstrap_vm_allow_interactive_password: >-
+      {{ lookup('ansible.builtin.env', 'BOOTSTRAP_INTERACTIVE_PASSWORD', default='false') | bool }}
+    bootstrap_vm_helix_version: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_HELIX_VERSION', default='25.07.1') | trim }}"
+    bootstrap_vm_helix_sha256: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_HELIX_SHA256', default='') | trim }}"
+    automation_user_name: "{{ lookup('ansible.builtin.env', 'ANSIBLE_AUTOMATION_USER', default='ansible') | trim }}"
+    automation_user_public_key: "{{ lookup('ansible.builtin.env', 'ANSIBLE_AUTOMATION_PUBLIC_KEY', default='') | trim }}"
+  roles:
+    - role: bootstrap_vm
+      when: not ansible_check_mode
+    - role: automation_user
+      when: not ansible_check_mode

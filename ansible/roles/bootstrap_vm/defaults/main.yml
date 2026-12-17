@@ -1,0 +1,13 @@
+---
+bootstrap_vm_ssh_user: azureuser
+bootstrap_vm_operations_user: yon4n
+bootstrap_vm_vault_file: "{{ playbook_dir }}/../inventory/vault/bootstrap_vm.yml"
+bootstrap_vm_operations_password_hash: ""
+bootstrap_vm_allow_interactive_password: false
+
+bootstrap_vm_helix_version: 25.07.1
+bootstrap_vm_helix_sha256: ""
+bootstrap_vm_helix_checksums:
+  "25.07.1":
+    x86_64: sha256:3f08e63ecd388fff657ad39722f88bb03dcf326f1f2da2700d99e1dc40ab2e8b
+    aarch64: sha256:ce23fa8d395e633e3e54c052012f11965d91d8d5c2bfa659685f50430b4f8175

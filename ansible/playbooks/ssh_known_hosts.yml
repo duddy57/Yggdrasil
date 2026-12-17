@@ -1,0 +1,46 @@
+---
+- name: Instalar chaves SSH confiáveis do inventário no controlador
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ssh_known_hosts_directory: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh"
+  tasks:
+    - name: Validar a chave Ed25519 de cada host antes de atualizar o arquivo
+      ansible.builtin.assert:
+        that:
+          - >-
+            (hostvars[item].ssh_host_public_key | default('')) is match('^ssh-ed25519 [A-Za-z0-9+/]{68}(?: [^\r\n]*)?$')
+        fail_msg: Informe a chave pública Ed25519 confiável de {{ item }} em ssh_host_public_key.
+      loop: "{{ groups['all'] | sort }}"
+
+    - name: Conferir cada chave pública com OpenSSH
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -l
+          - -f
+          - /dev/stdin
+        stdin: "{{ hostvars[item].ssh_host_public_key }}"
+      changed_when: false
+      check_mode: false
+      loop: "{{ groups['all'] | sort }}"
+
+    - name: Garantir o diretório SSH local
+      ansible.builtin.file:
+        path: "{{ ssh_known_hosts_directory }}"
+        state: directory
+        mode: '0700'
+
+    - name: Instalar atomicamente o arquivo de chaves do inventário
+      ansible.builtin.copy:
+        dest: "{{ ssh_known_hosts_directory }}/known_hosts_ansible"
+        content: |
+          {% for host in groups['all'] | sort %}
+          {% set address = hostvars[host].ansible_host | default(host) %}
+          {% set port = hostvars[host].ansible_port | default(22) | int %}
+          {{ address if port == 22 else '[' ~ address ~ ']:' ~ port }} {{ hostvars[host].ssh_host_public_key.split()[:2] | join(' ') }}
+          {% endfor %}
+        mode: '0600'
+        validate: ssh-keygen -l -f %s
+      when: groups['all'] | length > 0

@@ -1,0 +1,17 @@
+---
+- name: Orquestrar a role comum
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Carregar a role comum
+      ansible.builtin.import_role:
+        name: common
+
+- name: Orquestrar a role Docker
+  hosts: swarm,standalone
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Carregar a role Docker
+      ansible.builtin.import_role:
+        name: docker

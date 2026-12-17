@@ -1,0 +1,39 @@
+---
+- name: Validar ação solicitada para o Swarm
+  ansible.builtin.assert:
+    that:
+      - swarm_action in ['status', 'init', 'join_manager', 'join_worker', 'decommission']
+    fail_msg: >-
+      Ação '{{ swarm_action }}' inválida em swarm_action. Use status, init,
+      join_manager, join_worker ou decommission.
+  tags: always
+
+- name: Inspecionar estado local do Swarm
+  ansible.builtin.include_tasks: status.yml
+  when: swarm_action != 'decommission'
+  tags: always
+
+- name: Inicializar manager de bootstrap
+  ansible.builtin.include_tasks: init.yml
+  when: swarm_action == 'init'
+  tags: swarm_init
+
+- name: Adicionar este host como manager
+  ansible.builtin.include_tasks: join_manager.yml
+  when: swarm_action == 'join_manager'
+  tags: swarm_join
+
+- name: Adicionar este host como worker
+  ansible.builtin.include_tasks: join_worker.yml
+  when: swarm_action == 'join_worker'
+  tags: swarm_join
+
+- name: Descomissionar um nó do Swarm
+  ansible.builtin.include_tasks: decommission.yml
+  when: swarm_action == 'decommission'
+  tags: swarm_decommission
+
+- name: Configurar recuperação do Docker após inicialização ou entrada no Swarm
+  ansible.builtin.import_tasks: docker_boot.yml
+  when: swarm_action in ['init', 'join_manager', 'join_worker']
+  tags: [swarm_init, swarm_join]

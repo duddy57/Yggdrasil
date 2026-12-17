@@ -1,0 +1,32 @@
+---
+- name: Inspecionar prefixo do volume sem seguir links simbólicos
+  ansible.builtin.stat:
+    path: "{{ docker_volumes_root }}/volumes/{{ docker_volumes_entry.name.split('/')[:docker_volumes_prefix_length] | join('/') }}"
+    follow: false
+  register: docker_volumes_prefix_stat
+
+- name: Rejeitar prefixo bind que não seja diretório real
+  ansible.builtin.assert:
+    that:
+      - >-
+        (
+          not (docker_volumes_prefix_stat.stat.exists | default(false)) and
+          not (docker_volumes_prefix_stat.stat.islnk | default(false))
+        ) or (
+          (docker_volumes_prefix_stat.stat.isdir | default(false)) and
+          not (docker_volumes_prefix_stat.stat.islnk | default(false)) and
+          not (docker_volumes_prefix_stat.stat.isreg | default(false))
+        )
+    fail_msg: >-
+      {{ docker_volumes_root }}/volumes/{{ docker_volumes_entry.name.split('/')[:docker_volumes_prefix_length] | join('/') }}
+      deve estar ausente ou ser um diretório real, nunca um link simbólico,
+      arquivo ou outro tipo.
+
+- name: Criar prefixo bind com propriedade e modo apropriados
+  ansible.builtin.file:
+    path: "{{ docker_volumes_root }}/volumes/{{ docker_volumes_entry.name.split('/')[:docker_volumes_prefix_length] | join('/') }}"
+    state: directory
+    owner: "{{ (docker_volumes_entry.uid if docker_volumes_prefix_length == (docker_volumes_entry.name.split('/') | length) else 'root') | string }}"
+    group: "{{ (docker_volumes_entry.gid if docker_volumes_prefix_length == (docker_volumes_entry.name.split('/') | length) else 'root') | string }}"
+    mode: "{{ (docker_volumes_entry.mode if docker_volumes_prefix_length == (docker_volumes_entry.name.split('/') | length) else '0755') | string }}"
+    follow: false

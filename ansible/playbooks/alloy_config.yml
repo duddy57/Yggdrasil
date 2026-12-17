@@ -1,0 +1,7 @@
+---
+- name: Preparar arquivos do Alloy nos nós NetBird
+  hosts: alloy
+  become: true
+  gather_facts: false
+  roles:
+    - alloy_config

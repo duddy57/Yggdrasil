@@ -1,0 +1,51 @@
+---
+argument_specs:
+  main:
+    short_description: Ciclo de vida declarativo e seguro de clusters Docker Swarm
+    description:
+      - Gerencia consulta de estado, inicialização, entrada de managers/workers
+        e descomissionamento isolado com validação estrita de ClusterID e quorum.
+    options:
+      swarm_action:
+        type: str
+        default: status
+        choices:
+          - status
+          - init
+          - join_manager
+          - join_worker
+          - decommission
+        description: Etapa operacional do Swarm a ser executada.
+      swarm_expected_cluster_id:
+        type: str
+        default: ""
+        description: ClusterID esperado obrigatório para qualquer cluster Swarm já ativo.
+      swarm_network_interface:
+        type: str
+        default: wt0
+        description: Interface de rede anunciada ao Swarm quando ansible_host é um FQDN.
+      swarm_advertise_addr:
+        type: str
+        description: Endereço ou interface anunciada pelo nó no Swarm.
+      swarm_data_path_addr:
+        type: str
+        description: Endereço ou interface do plano de dados overlay do Swarm.
+      swarm_manager_port:
+        type: int
+        default: 2377
+        description: Porta TCP de controle dos managers do Docker Swarm.
+      swarm_confirm_remove:
+        type: bool
+        default: false
+        description: Primeira trava booleana obrigatória para descomissionamento.
+      swarm_allow_destructive_changes:
+        type: bool
+        default: false
+        description: Segunda trava booleana obrigatória para descomissionamento.
+      swarm_decommission_mode:
+        type: str
+        default: graceful
+        choices:
+          - graceful
+          - force
+        description: Modo de remoção do nó no descomissionamento.

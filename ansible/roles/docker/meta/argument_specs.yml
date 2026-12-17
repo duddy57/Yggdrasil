@@ -1,0 +1,42 @@
+---
+argument_specs:
+  main:
+    short_description: Instala o Docker Engine oficial e prepara diretórios base
+    description:
+      - Valida Debian/Ubuntu com systemd ativo, configura o repositório oficial
+        do Docker com verificação de fingerprint GPG e cria a árvore docker_root.
+    options:
+      docker_packages:
+        type: list
+        elements: str
+        default:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        description: Pacotes APT oficiais do Docker Engine instalados no host.
+      docker_root:
+        type: str
+        default: /srv/docker
+        description: Caminho absoluto raiz para dados, volumes, segredos e env_files do Docker.
+      docker_base_owner:
+        type: str
+        default: "1002"
+        description: UID ou usuário proprietário dos diretórios base do Docker.
+      docker_base_group:
+        type: str
+        default: "1002"
+        description: GID ou grupo proprietário dos diretórios base do Docker.
+      docker_apt_key_fingerprint:
+        type: str
+        default: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+        description: Fingerprint GPG esperado da chave oficial APT do Docker.
+      docker_supported_architectures:
+        type: list
+        elements: str
+        default:
+          - amd64
+          - arm64
+          - armhf
+        description: Arquiteturas APT suportadas pela role Docker.

@@ -1,0 +1,65 @@
+---
+- name: Validar conectividade privada com o Komodo Core
+  hosts: periphery
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+
+  vars:
+    periphery_operation: install
+
+  tasks:
+    # Antes de qualquer alteração, cada host confirma seu endpoint outbound.
+    - name: Validar endereço do Komodo Core pela VPN
+      ansible.builtin.assert:
+        that:
+          - periphery_core_address is match('^wss?://[^/\s:]+:[0-9]+$')
+          - periphery_core_host | length > 0
+          - periphery_core_port | int > 0
+          - periphery_core_port | int < 65536
+          - >-
+            periphery_core_address in [
+              'ws://' ~ periphery_core_host ~ ':' ~ (periphery_core_port | string),
+              'wss://' ~ periphery_core_host ~ ':' ~ (periphery_core_port | string)
+            ]
+        fail_msg: Defina um endereço WebSocket e host/porta privados válidos para o Komodo Core.
+      when: periphery_operation in ['install', 'configure', 'reonboard']
+
+    # wait_for não suporta check mode; a validação de formato acima ainda é executada.
+    - name: Testar acesso TCP ao Komodo Core por cada servidor
+      ansible.builtin.wait_for:
+        host: "{{ periphery_core_host }}"
+        port: "{{ periphery_core_port }}"
+        state: started
+        connect_timeout: 3
+        timeout: 5
+      when:
+        - periphery_operation in ['install', 'configure', 'reonboard']
+        - not ansible_check_mode
+
+- name: Gerenciar agente Komodo Periphery
+  hosts: periphery
+  become: true
+  serial: 1
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars:
+    periphery_operation: install
+
+  pre_tasks:
+    - name: Validar operação solicitada
+      ansible.builtin.assert:
+        that:
+          - periphery_operation in ['install', 'upgrade', 'configure', 'reonboard', 'remove']
+        fail_msg: Use install, upgrade, configure, reonboard ou remove em periphery_operation.
+
+    - name: Confirmar remoção explícita
+      ansible.builtin.assert:
+        that:
+          - periphery_confirm_remove | default(false) | bool
+        fail_msg: A remoção exige -e periphery_confirm_remove=true.
+      when: periphery_operation == 'remove'
+
+  roles:
+    - role: periphery

@@ -1,0 +1,32 @@
+---
+periphery_operation: install
+periphery_confirm_remove: false
+periphery_root_directory: /etc/komodo
+periphery_core_host: ""
+periphery_core_port: 9120
+# Com core_address configurado, o agente conecta ao Core; não expor listener público.
+periphery_bind_ip: 127.0.0.1
+
+# Versão padrão fixada com hashes SHA-256 oficiais verificados.
+periphery_default_version: 2.3.4
+periphery_target_version: >-
+  {{ komodo_periphery_version
+     | default(lookup('ansible.builtin.env', 'KOMODO_PERIPHERY_VERSION', default=periphery_default_version), true) }}
+periphery_binary_checksum: ""
+periphery_checksums:
+  "2.3.4":
+    x86_64: sha256:46d50313970aea59d293bbe237648f4becea74e8abc2f30f1bb62b73456fc72e
+    aarch64: sha256:f49dc4cfab0046563cab9d7f3910e92e083f7742161a8b877bd60e2e74550feb
+
+# Arquivo Ansible Vault dedicado às credenciais de onboarding do Periphery.
+periphery_vault_file: "{{ playbook_dir }}/../inventory/vault/periphery.yml"
+periphery_core_address: >-
+  {{ komodo_core_address
+     | default(lookup('ansible.builtin.env', 'KOMODO_CORE_ADDRESS', default=''), true) }}
+periphery_onboarding_key: >-
+  {{ komodo_onboarding_key
+     | default(lookup('ansible.builtin.env', 'KOMODO_ONBOARDING_KEY', default=''), true) }}
+periphery_confirm_reonboard: >-
+  {{ (komodo_confirm_reonboarding
+      | default(lookup('ansible.builtin.env', 'KOMODO_CONFIRM_REONBOARDING', default='false'), true))
+     | bool }}

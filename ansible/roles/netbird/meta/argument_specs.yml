@@ -1,0 +1,28 @@
+---
+argument_specs:
+  main:
+    short_description: Instala e registra o cliente NetBird validando o FQDN aprovado
+    description:
+      - Configura o repositório oficial APT do NetBird, registra peers desconectados
+        usando setup-key do Ansible Vault e valida o FQDN publicado.
+    options:
+      netbird_expected_fqdn:
+        type: str
+        required: true
+        description: FQDN completo esperado para o host na malha NetBird.
+      netbird_approved_hostname_domain:
+        type: str
+        required: true
+        description: Domínio DNS aprovado para validação do FQDN NetBird.
+      netbird_setup_key:
+        type: str
+        no_log: true
+        description: Setup-key do NetBird oriunda do Ansible Vault para hosts ainda não conectados.
+      netbird_management_url:
+        type: str
+        default: ""
+        description: URL customizada opcional do servidor de gerenciamento NetBird.
+      netbird_allow_insecure_management_url:
+        type: bool
+        default: false
+        description: Permite URL HTTP sem TLS apenas quando explicitamente autorizado.

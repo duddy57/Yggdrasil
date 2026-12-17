@@ -1,0 +1,23 @@
+---
+- name: Provisionar volumes bind do Docker
+  hosts: all
+  gather_facts: false
+  become: true
+
+  pre_tasks:
+    - name: Exigir limite explícito de hosts para provisionamento de volumes
+      ansible.builtin.assert:
+        that:
+          - (ansible_limit is defined and ansible_limit | length > 0) or
+            (limit is defined and limit | string | length > 0)
+        fail_msg: Informe um --limit explícito (ou -e limit=<host>) e a lista bind_volumes.
+
+    - name: Encerrar hosts fora do limite informado via variável extra
+      ansible.builtin.meta: end_host
+      when:
+        - limit is defined
+        - limit | string | length > 0
+        - inventory_hostname not in query('ansible.builtin.inventory_hostnames', limit)
+
+  roles:
+    - role: docker_volumes

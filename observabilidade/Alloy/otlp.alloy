@@ -1,0 +1,119 @@
+// -----------------------------------------------------------------------------
+// OTLP receiver and processing pipeline (usar apenas nas VMs que recebem traces/métricas OTLP)
+// -----------------------------------------------------------------------------
+
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint          = "0.0.0.0:4317"
+    max_recv_msg_size = "16MiB"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    logs    = [otelcol.processor.memory_limiter.default.input]
+    metrics = [otelcol.processor.memory_limiter.default.input]
+    traces  = [otelcol.processor.memory_limiter.default.input]
+  }
+}
+
+otelcol.processor.memory_limiter "default" {
+  check_interval = "1s"
+  limit          = "128MiB"
+  spike_limit    = "32MiB"
+
+  output {
+    logs    = [otelcol.processor.resourcedetection.default.input]
+    metrics = [otelcol.processor.resourcedetection.default.input]
+    traces  = [otelcol.processor.resourcedetection.default.input]
+  }
+}
+
+// Reads host.name and deployment.environment from
+// the OTEL_RESOURCE_ATTRIBUTES environment variable.
+// Existing application-provided resource values are preserved.
+otelcol.processor.resourcedetection "default" {
+  detectors = ["env"]
+  override  = false
+
+  output {
+    logs    = [otelcol.processor.attributes.loki_labels.input]
+    metrics = [otelcol.processor.transform.metric_labels.input]
+    traces  = [otelcol.processor.batch.default.input]
+  }
+}
+
+// Promote a controlled set of OTLP resource attributes to Loki stream labels.
+// The resulting labels are service_name, host_name, and deployment_environment.
+otelcol.processor.attributes "loki_labels" {
+  action {
+    key    = "loki.resource.labels"
+    action = "insert"
+    value  = "service.name, host.name, deployment.environment"
+  }
+
+  output {
+    logs = [otelcol.processor.batch.default.input]
+  }
+}
+
+// Promote only selected OTLP resource attributes to metric labels.
+// This avoids converting every resource attribute into a Prometheus label.
+otelcol.processor.transform "metric_labels" {
+  error_mode = "ignore"
+
+  metric_statements {
+    context = "datapoint"
+    statements = [
+      `set(attributes["service_name"], resource.attributes["service.name"]) where resource.attributes["service.name"] != nil`,
+      `set(attributes["host_name"], resource.attributes["host.name"]) where resource.attributes["host.name"] != nil`,
+      `set(attributes["deployment_environment"], resource.attributes["deployment.environment"]) where resource.attributes["deployment.environment"] != nil`,
+    ]
+  }
+
+  output {
+    metrics = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  timeout             = "1s"
+  send_batch_size     = 1000
+  send_batch_max_size = 2000
+
+  output {
+    logs    = [otelcol.exporter.loki.otlp.input]
+    metrics = [otelcol.exporter.prometheus.otlp.input]
+    traces  = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+// Convert OTLP logs to Loki entries. The label hint inserted above keeps the
+// indexed label set useful and bounded. loki.write handles delivery to Loki.
+otelcol.exporter.loki "otlp" {
+  forward_to = [loki.write.default.receiver]
+}
+
+// Tempo's OTLP/gRPC endpoint via NetBird.
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint    = sys.env("MONITORING_CENTRAL_IP") + ":4317"
+    compression = "gzip"
+
+    tls {
+      insecure = true
+    }
+  }
+
+  retry_on_failure {
+    enabled          = true
+    initial_interval = "5s"
+    max_interval     = "30s"
+    max_elapsed_time = "15m"
+  }
+
+  sending_queue {
+    enabled       = true
+    queue

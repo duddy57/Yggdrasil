@@ -1,0 +1,17 @@
+---
+# Índice operacional seguro (não destrutivo).
+#
+# Este ponto de entrada aplica apenas a linha de base idempotente dos hosts
+# permanentes declarados em inventory/hosts.yml (roles common e docker).
+#
+# Fluxos específicos exigem parâmetros explícitos ou revisão dedicada e NÃO são
+# encadeados automaticamente aqui:
+# - Bootstrap público de VM:      playbooks/bootstrap_vm.yml
+# - Onboarding estático NetBird:  playbooks/netbird.yml (-i inventory/onboarding.yml)
+# - Swarm: preservado como referência futura; não usar nos hosts standalone atuais.
+# - Gestão do Komodo Periphery:   playbooks/periphery.yml
+# - Volumes bind do Docker:       playbooks/volumes.yml (--limit <host>)
+# - Descomissionamento (isolado): playbooks/destructive/swarm_decommission.yml
+
+- name: Aplicar configuração base dos hosts declarados
+  ansible.builtin.import_playbook: bootstrap.yml

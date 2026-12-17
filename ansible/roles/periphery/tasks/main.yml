@@ -1,0 +1,9 @@
+---
+- name: Validar operação solicitada para o Periphery
+  ansible.builtin.assert:
+    that:
+      - periphery_operation in ['install', 'upgrade', 'configure', 'reonboard', 'remove']
+    fail_msg: Use install, upgrade, configure, reonboard ou remove em periphery_operation.
+
+- name: Executar operação selecionada do Periphery
+  ansible.builtin.include_tasks: "{{ periphery_operation }}.yml"

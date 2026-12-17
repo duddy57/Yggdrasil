@@ -1,0 +1,4 @@
+---
+firewall_policy_service_public_ssh:
+  host_ipv4_tcp:
+    - 22

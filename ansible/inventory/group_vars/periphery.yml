@@ -1,0 +1,5 @@
+---
+# Core acessível somente pela rede privada NetBird; credenciais ficam no Vault.
+periphery_core_address: ws://100.125.232.245:9120
+periphery_core_host: 100.125.232.245
+periphery_core_port: 9120

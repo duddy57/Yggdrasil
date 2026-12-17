@@ -1,0 +1,10 @@
+---
+- name: Configurar recuperação do Docker nos nós existentes do Swarm
+  hosts: swarm
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Aplicar configuração de inicialização sem alterar a participação no Swarm
+      ansible.builtin.import_role:
+        name: swarm
+        tasks_from: docker_boot

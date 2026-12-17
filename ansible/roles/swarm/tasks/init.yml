@@ -1,0 +1,76 @@
+---
+- name: Validar endereços do manager de bootstrap
+  ansible.builtin.assert:
+    that:
+      - swarm_advertise_addr is defined
+      - swarm_advertise_addr | string | length > 0
+      - swarm_data_path_addr is defined
+      - swarm_data_path_addr | string | length > 0
+    fail_msg: swarm_advertise_addr e swarm_data_path_addr são obrigatórios para inicializar o Swarm.
+
+- name: Manter manager ativo inalterado
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} já é um manager ativo no cluster
+      {{ swarm_local_cluster_id }}; inicialização ignorada (no-op).
+  when:
+    - swarm_local_state == 'active'
+    - swarm_local_control_available | bool
+
+- name: Exigir ClusterID esperado ao reutilizar manager de bootstrap ativo
+  ansible.builtin.assert:
+    that:
+      - swarm_expected_cluster_id | default('') | length > 0
+      - swarm_local_cluster_id == swarm_expected_cluster_id
+    fail_msg: >-
+      O manager de bootstrap existente pertence ao cluster {{ swarm_local_cluster_id }},
+      e não ao cluster esperado {{ swarm_expected_cluster_id }}.
+  when:
+    - swarm_local_state == 'active'
+  no_log: true
+
+- name: Recusar ClusterID esperado quando o manager de bootstrap estiver inativo
+  ansible.builtin.fail:
+    msg: >-
+      swarm_expected_cluster_id={{ swarm_expected_cluster_id }} foi informado,
+      mas o manager de bootstrap não está ativo no Swarm.
+  when:
+    - swarm_local_state != 'active'
+    - swarm_expected_cluster_id | default('') | length > 0
+
+- name: Recusar host ativo como worker no manager de bootstrap
+  ansible.builtin.fail:
+    msg: O host de bootstrap está ativo no Swarm como worker; recusando criar um novo cluster.
+  when:
+    - swarm_local_state == 'active'
+    - not (swarm_local_control_available | bool)
+
+- name: Inicializar Docker Swarm via CLI
+  ansible.builtin.command:
+    argv:
+      - docker
+      - swarm
+      - init
+      - --advertise-addr
+      - "{{ swarm_advertise_addr }}"
+      - --data-path-addr
+      - "{{ swarm_data_path_addr }}"
+  no_log: true
+  changed_when: true
+  when: swarm_local_state == 'inactive' and not ansible_check_mode
+
+- name: Verificar estado do manager recém-inicializado
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{% raw %}{{json .Swarm}}{% endraw %}"]
+  register: swarm_init_status
+  changed_when: false
+  no_log: true
+  when: swarm_local_state == 'inactive' and not ansible_check_mode
+
+- name: Confirmar inicialização do manager
+  ansible.builtin.assert:
+    that:
+      - (swarm_init_status.stdout | from_json).LocalNodeState == 'active'
+      - (swarm_init_status.stdout | from_json).ControlAvailable | bool
+      - (swarm_init_status.stdout | from_json).Cluster.ID | length > 0
+  when: swarm_local_state == 'inactive' and not ansible_check_mode

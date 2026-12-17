@@ -1,0 +1,17 @@
+---
+- name: Comparar volume com cada outro caminho solicitado
+  ansible.builtin.assert:
+    that:
+      - >-
+        docker_volumes_candidate.name == docker_volumes_comparison.name or
+        (
+          not docker_volumes_candidate.name.startswith(docker_volumes_comparison.name ~ '/') and
+          not docker_volumes_comparison.name.startswith(docker_volumes_candidate.name ~ '/')
+        )
+    fail_msg: >-
+      Os volumes bind {{ docker_volumes_candidate.name }} e {{ docker_volumes_comparison.name }}
+      não podem ser ancestrais um do outro.
+  loop: "{{ docker_volumes_bind_list }}"
+  loop_control:
+    loop_var: docker_volumes_comparison
+    label: "{{ docker_volumes_candidate.name }} x {{ docker_volumes_comparison.name }}"

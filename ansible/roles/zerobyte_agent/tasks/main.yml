@@ -1,0 +1,250 @@
+---
+- name: Validar plataforma e endereço do controlador
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+      - ansible_facts['service_mgr'] == 'systemd'
+      - zerobyte_agent_controller is match('^https://[^/\s]+/?$')
+    fail_msg: O agente exige Linux, systemd e um controlador HTTPS.
+
+- name: Verificar configuração persistente do agente
+  ansible.builtin.stat:
+    path: "{{ zerobyte_agent_config }}"
+    follow: false
+    get_checksum: false
+  register: zerobyte_agent_config_stat
+
+- name: Verificar executável do agente
+  ansible.builtin.stat:
+    path: "{{ zerobyte_agent_binary }}"
+    get_checksum: false
+  register: zerobyte_agent_binary_stat
+
+- name: Verificar unit do agente
+  ansible.builtin.stat:
+    path: "{{ zerobyte_agent_unit }}"
+    get_checksum: false
+  register: zerobyte_agent_unit_stat
+
+- name: Validar configuração existente sem ler suas credenciais
+  ansible.builtin.assert:
+    that:
+      - zerobyte_agent_config_stat.stat.isreg | default(false)
+      - zerobyte_agent_config_stat.stat.uid == 0
+      - zerobyte_agent_config_stat.stat.mode == '0600'
+    fail_msg: Configuração existente insegura ou inválida; revise manualmente antes de continuar.
+  when: zerobyte_agent_config_stat.stat.exists
+
+- name: Inspecionar diretórios opcionais sem seguir links simbólicos
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop: "{{ zerobyte_agent_optional_roots }}"
+  register: zerobyte_agent_optional_roots_stat
+
+- name: Selecionar raízes obrigatórias e opcionais existentes
+  ansible.builtin.set_fact:
+    zerobyte_agent_effective_roots: >-
+      {{ (zerobyte_agent_roots +
+          (zerobyte_agent_optional_roots_stat.results
+           | selectattr('stat.isdir', 'defined')
+           | selectattr('stat.isdir')
+           | map(attribute='item') | list)) | unique | list }}
+
+- name: Instalar agente novo ou recuperar instalação incompleta
+  when:
+    - not ansible_check_mode
+    - >-
+      not zerobyte_agent_config_stat.stat.exists or
+      not zerobyte_agent_binary_stat.stat.exists or
+      not zerobyte_agent_unit_stat.stat.exists
+  block:
+    - name: Validar release e arquitetura suportadas
+      ansible.builtin.assert:
+        that:
+          - zerobyte_agent_version in zerobyte_agent_release_assets
+          - ansible_facts['architecture'] in zerobyte_agent_release_assets[zerobyte_agent_version]
+        fail_msg: Informe uma release e arquitetura com checksum previamente verificado.
+
+    - name: Validar diretórios que serão autorizados no agente novo
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ zerobyte_agent_effective_roots }}"
+      register: zerobyte_agent_roots_stat
+      when: not zerobyte_agent_config_stat.stat.exists
+
+    - name: Confirmar que os diretórios de backup existem
+      ansible.builtin.assert:
+        that:
+          - zerobyte_agent_effective_roots | length > 0
+          - >-
+            zerobyte_agent_roots_stat.results | selectattr('stat.isdir', 'defined')
+            | selectattr('stat.isdir') | list | length
+            == zerobyte_agent_effective_roots | length
+        fail_msg: Configure zerobyte_agent_roots para diretórios existentes neste host.
+      when: not zerobyte_agent_config_stat.stat.exists
+
+    - name: Criar diretório temporário privado
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: zerobyte-agent-
+      register: zerobyte_agent_stage
+
+    - name: Preparar e instalar binário oficial
+      block:
+        - name: Baixar binário com checksum fixado
+          ansible.builtin.get_url:
+            url: >-
+              {{ 'https://github.com/nicotsx/zerobyte/releases/download/'
+                 ~ zerobyte_agent_version ~ '/'
+                 ~ zerobyte_agent_release_assets[zerobyte_agent_version][ansible_facts['architecture']].name }}
+            checksum: "{{ zerobyte_agent_release_assets[zerobyte_agent_version][ansible_facts['architecture']].checksum }}"
+            dest: "{{ zerobyte_agent_stage.path }}/zerobyte-agent"
+            owner: root
+            group: root
+            mode: '0700'
+            timeout: 120
+
+        - name: Verificar Restic incorporado e pré-requisitos
+          ansible.builtin.command:
+            argv:
+              - "{{ zerobyte_agent_stage.path }}/zerobyte-agent"
+              - check
+          changed_when: false
+
+        - name: Gerar código de inscrição pela sessão administrativa
+          when:
+            - not zerobyte_agent_config_stat.stat.exists
+            - inventory_hostname not in zerobyte_agent_enrollment_codes
+            - zerobyte_agent_auto_enroll | default(false) | bool
+          block:
+            - name: Validar presença de sessão temporária
+              ansible.builtin.assert:
+                that:
+                  - hostvars['localhost'].zerobyte_agent_session_cookie | default('') | length > 0
+                fail_msg: Informe uma sessão administrativa válida no início do playbook.
+              no_log: true
+
+            - name: Consultar máquinas existentes no Zerobyte
+              ansible.builtin.uri:
+                url: "{{ zerobyte_agent_controller.rstrip('/') }}/api/v1/agents"
+                method: GET
+                headers:
+                  Cookie: "{{ hostvars['localhost'].zerobyte_agent_session_cookie }}"
+                  Origin: "{{ zerobyte_agent_controller.rstrip('/') }}"
+                follow_redirects: none
+                unredirected_headers:
+                  - Cookie
+                validate_certs: true
+                use_netrc: false
+                status_code: 200
+              delegate_to: localhost
+              become: false
+              register: zerobyte_agent_existing
+              no_log: true
+
+            - name: Evitar inscrições duplicadas ou rotação de credenciais existentes
+              ansible.builtin.assert:
+                that:
+                  - zerobyte_agent_existing.json | selectattr('name', 'equalto', inventory_hostname) | list | length == 0
+                fail_msg: >-
+                  Já existe uma máquina com este nome no Zerobyte.
+                  Confira seu estado no painel e use o modo manual para reconectar.
+
+            - name: Criar máquina e obter código descartável
+              ansible.builtin.uri:
+                url: "{{ zerobyte_agent_controller.rstrip('/') }}/api/v1/agents"
+                method: POST
+                headers:
+                  Cookie: "{{ hostvars['localhost'].zerobyte_agent_session_cookie }}"
+                  Origin: "{{ zerobyte_agent_controller.rstrip('/') }}"
+                body_format: json
+                body:
+                  name: "{{ inventory_hostname }}"
+                follow_redirects: none
+                unredirected_headers:
+                  - Cookie
+                validate_certs: true
+                use_netrc: false
+                status_code: 201
+              delegate_to: localhost
+              become: false
+              register: zerobyte_agent_created
+              no_log: true
+              changed_when: true
+
+        - name: Solicitar código descartável para o host atual
+          ansible.builtin.pause:
+            prompt: "No Zerobyte, crie/conecte a máquina {{ inventory_hostname }} e cole o código"
+            echo: false
+          register: zerobyte_agent_prompt
+          no_log: true
+          when:
+            - not zerobyte_agent_config_stat.stat.exists
+            - inventory_hostname not in zerobyte_agent_enrollment_codes
+            - not (zerobyte_agent_auto_enroll | default(false) | bool)
+
+        - name: Selecionar código de inscrição
+          ansible.builtin.set_fact:
+            zerobyte_agent_selected_code: >-
+              {{ zerobyte_agent_enrollment_codes[inventory_hostname]
+                 | default((zerobyte_agent_created | default({})).get('json', {}).get('token',
+                 (zerobyte_agent_prompt | default({})).get('user_input', ''))) | trim }}
+            cacheable: false
+          no_log: true
+          when: not zerobyte_agent_config_stat.stat.exists
+
+        - name: Validar código de inscrição
+          ansible.builtin.assert:
+            that:
+              - zerobyte_agent_selected_code | length > 0
+            fail_msg: Gere um código de conexão válido para este host.
+          no_log: true
+          when: not zerobyte_agent_config_stat.stat.exists
+
+        - name: Inscrever agente e instalar serviço systemd
+          ansible.builtin.command:
+            argv: >-
+              {{ [zerobyte_agent_stage.path ~ '/zerobyte-agent', 'install', '--controller',
+                  zerobyte_agent_controller, '--code-stdin', '--root'] + zerobyte_agent_effective_roots }}
+            stdin: "{{ zerobyte_agent_selected_code }}"
+          no_log: true
+          changed_when: true
+          when: not zerobyte_agent_config_stat.stat.exists
+
+        - name: Recuperar instalação incompleta preservando credencial e pastas
+          ansible.builtin.command:
+            argv:
+              - "{{ zerobyte_agent_stage.path }}/zerobyte-agent"
+              - install
+          changed_when: true
+          when: zerobyte_agent_config_stat.stat.exists
+      always:
+        - name: Remover binário temporário
+          ansible.builtin.file:
+            path: "{{ zerobyte_agent_stage.path }}"
+            state: absent
+
+
+- name: Garantir diretórios autorizados sem alterar identidade do agente
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts['python']['executable'] }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path + '/files/ensure_roots.py') }}"
+      - "{{ zerobyte_agent_config }}"
+      - "{{ zerobyte_agent_effective_roots | to_json }}"
+  register: zerobyte_agent_roots_result
+  changed_when: zerobyte_agent_roots_result.stdout == 'changed'
+  when: not ansible_check_mode
+  no_log: true
+
+- name: Garantir serviço habilitado e iniciado
+  ansible.builtin.systemd_service:
+    name: zerobyte-agent.service
+    enabled: true
+    state: "{{ 'restarted' if zerobyte_agent_roots_result.changed | default(false) else 'started' }}"
+  when: not ansible_check_mode or zerobyte_agent_unit_stat.stat.exists

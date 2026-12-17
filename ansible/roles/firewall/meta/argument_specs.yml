@@ -1,0 +1,58 @@
+---
+argument_specs:
+  main:
+    short_description: Gerenciar firewall iptables-nft com systemd e rollback
+    description:
+      - Exige confirmação explícita, alvo único e política INPUT DROP existente.
+      - Não executa netfilter-persistent nem limpa cadeias de terceiros.
+    options:
+      firewall_apply:
+        type: bool
+        default: false
+      firewall_public_interface:
+        type: str
+      firewall_manage_docker:
+        type: bool
+        default: false
+      firewall_ipv4_vpn_interfaces:
+        type: list
+        elements: str
+      firewall_ipv6_vpn_interfaces:
+        type: list
+        elements: str
+      firewall_host_public_ipv4_tcp_ports:
+        type: list
+        elements: int
+      firewall_host_public_ipv4_udp_ports:
+        type: list
+        elements: int
+      firewall_host_public_ipv6_tcp_ports:
+        type: list
+        elements: int
+      firewall_host_public_ipv6_udp_ports:
+        type: list
+        elements: int
+      firewall_docker_public_ipv4_tcp_ports:
+        type: list
+        elements: int
+      firewall_docker_public_ipv4_udp_ports:
+        type: list
+        elements: int
+      firewall_docker_public_ipv6_tcp_ports:
+        type: list
+        elements: int
+      firewall_docker_public_ipv6_udp_ports:
+        type: list
+        elements: int
+      firewall_docker_ipv4_vpn_interfaces:
+        type: list
+        elements: str
+      firewall_docker_ipv6_vpn_interfaces:
+        type: list
+        elements: str
+      firewall_rollback_seconds:
+        type: int
+        default: 300
+      firewall_shortcut_path:
+        type: str
+        default: /srv/firewall

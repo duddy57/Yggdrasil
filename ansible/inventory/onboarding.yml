@@ -1,0 +1,8 @@
+---
+# Inventário auxiliar vazio: adicionar hosts temporários apenas após revisão.
+# Não promove automaticamente hosts ao inventário permanente.
+all:
+  hosts: {}
+  children:
+    onboarding:
+      hosts: {}

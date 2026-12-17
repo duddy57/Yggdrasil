@@ -1,0 +1,10 @@
+---
+- name: Consultar estado dos nós do Swarm
+  hosts: swarm
+  become: true
+  gather_facts: false
+  vars:
+    swarm_action: status
+    swarm_expected_cluster_id: "{{ lookup('ansible.builtin.env', 'SWARM_EXPECTED_CLUSTER_ID', default='') | trim }}"
+  roles:
+    - role: swarm

@@ -1,0 +1,11 @@
+---
+- name: Executar preflight do host Docker
+  ansible.builtin.include_tasks: preflight.yml
+  tags: always
+
+- name: Instalar e validar Docker Engine
+  ansible.builtin.include_tasks: install.yml
+  tags: always
+
+- name: Configurar diretórios base do Docker
+  ansible.builtin.include_tasks: directories.yml

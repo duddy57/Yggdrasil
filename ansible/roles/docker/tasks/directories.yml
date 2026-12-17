@@ -1,0 +1,30 @@
+---
+# --- Diretórios base ---
+- name: Validar a raiz Docker do host
+  ansible.builtin.assert:
+    that:
+      - docker_root | length > 0
+      - docker_root is match('^/')
+      - "'..' not in docker_root.split('/')"
+    fail_msg: docker_root do host deve ser um caminho absoluto não vazio e sem componentes ..
+  no_log: true
+
+- name: Criar diretórios base do Docker com propriedade do usuário de automação
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ docker_base_owner }}"
+    group: "{{ docker_base_group }}"
+    mode: '0755'
+  loop:
+    - "{{ docker_root }}"
+    - "{{ docker_root }}/env_files"
+    - "{{ docker_root }}/secrets"
+
+- name: Criar diretório de volumes com propriedade root
+  ansible.builtin.file:
+    path: "{{ docker_root }}/volumes"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'

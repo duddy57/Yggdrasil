@@ -1,0 +1,13 @@
+---
+docker_volumes_root: "{{ docker_root | default('/srv/docker') }}"
+docker_volumes_base_owner: "1002"
+docker_volumes_base_group: "1002"
+docker_volumes_trusted_bases:
+  - path: "{{ docker_volumes_root }}"
+    owner: "{{ docker_volumes_base_owner }}"
+    group: "{{ docker_volumes_base_group }}"
+    mode: "0755"
+  - path: "{{ docker_volumes_root }}/volumes"
+    owner: root
+    group: root
+    mode: "0755"

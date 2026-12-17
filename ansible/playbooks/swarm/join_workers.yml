@@ -1,0 +1,21 @@
+---
+- name: Adicionar workers ao Swarm
+  hosts: swarm_workers
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    swarm_action: join_worker
+    swarm_expected_cluster_id: "{{ lookup('ansible.builtin.env', 'SWARM_EXPECTED_CLUSTER_ID', default='') | trim }}"
+    swarm_join_source_manager: "{{ (groups['swarm_bootstrap_manager'] | default([]) | first) | default('') }}"
+    swarm_join_source_addr: "{{ hostvars[swarm_join_source_manager].ansible_host | default('', true) }}"
+  pre_tasks:
+    - name: Exigir manager de bootstrap válido como origem de join
+      ansible.builtin.assert:
+        that:
+          - swarm_join_source_manager | length > 0
+          - swarm_join_source_manager in groups['swarm_managers']
+          - swarm_expected_cluster_id | length > 0
+        fail_msg: É obrigatório ter um manager de bootstrap em swarm_managers e informar swarm_expected_cluster_id.
+  roles:
+    - role: swarm

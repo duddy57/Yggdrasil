@@ -1,0 +1,106 @@
+---
+- name: Validar formato semver da versão alvo do Periphery
+  ansible.builtin.assert:
+    that:
+      - periphery_target_version | trim | length > 0
+      - periphery_target_version | trim is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+    fail_msg: A versão do Periphery deve seguir o formato semver X.Y.Z.
+
+- name: Validar arquitetura suportada pelo binário oficial do Periphery
+  ansible.builtin.assert:
+    that:
+      - ansible_architecture in ['x86_64', 'aarch64', 'arm64']
+    fail_msg: "Arquitetura '{{ ansible_architecture }}' não suportada pelos binários oficiais do Periphery."
+
+- name: Definir chave de arquitetura e nome do artefato do Periphery
+  ansible.builtin.set_fact:
+    periphery_arch_key: "{{ 'aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'x86_64' }}"
+    periphery_binary_asset: "{{ 'periphery-aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'periphery-x86_64' }}"
+
+- name: Resolver checksum SHA-256 local quando disponível nos padrões
+  ansible.builtin.set_fact:
+    periphery_resolved_checksum: >-
+      {{ (periphery_binary_checksum | trim)
+         if (periphery_binary_checksum | trim | length > 0)
+         else (periphery_checksums.get(periphery_target_version | trim, {}).get(periphery_arch_key, '')) }}
+
+- name: Consultar digest SHA-256 oficial da release no GitHub quando versão customizada
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/moghtech/komodo/releases/tags/v{{ periphery_target_version | trim }}"
+    return_content: true
+    headers:
+      Accept: application/vnd.github+json
+  delegate_to: localhost
+  become: false
+  register: periphery_release_metadata
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - periphery_resolved_checksum | length == 0
+
+- name: Extrair digest SHA-256 do artefato correspondente na release
+  ansible.builtin.set_fact:
+    periphery_resolved_checksum: >-
+      {{ (periphery_release_metadata.json.assets | default([])
+          | selectattr('name', 'equalto', periphery_binary_asset)
+          | map(attribute='digest')
+          | select('string')
+          | first)
+         | default('') }}
+  when:
+    - not ansible_check_mode
+    - periphery_resolved_checksum | length == 0
+
+- name: Exigir checksum SHA-256 válido antes de baixar o binário
+  ansible.builtin.assert:
+    that:
+      - periphery_resolved_checksum is match('^sha256:[0-9a-fA-F]{64}$')
+    fail_msg: >-
+      Não foi possível obter um checksum SHA-256 válido para {{ periphery_binary_asset }}
+      na versão v{{ periphery_target_version }}. Informe periphery_binary_checksum=sha256:<hash>.
+  when: not ansible_check_mode
+
+- name: Baixar, verificar SHA-256 e instalar binário do Periphery de forma atômica
+  when: not ansible_check_mode
+  block:
+    - name: Criar diretório temporário privado em /root para staging do binário
+      ansible.builtin.tempfile:
+        path: /root
+        state: directory
+        prefix: .periphery-stage.
+      register: periphery_stage_dir
+
+    - name: Baixar binário oficial do Periphery com verificação de checksum SHA-256
+      ansible.builtin.get_url:
+        url: "https://github.com/moghtech/komodo/releases/download/v{{ periphery_target_version | trim }}/{{ periphery_binary_asset }}"
+        dest: "{{ periphery_stage_dir.path }}/periphery"
+        checksum: "{{ periphery_resolved_checksum }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Consultar estado dos serviços antes de substituir o binário
+      ansible.builtin.service_facts:
+
+    - name: Parar serviço Periphery antes de substituir binário em uso
+      ansible.builtin.systemd_service:
+        name: periphery
+        state: stopped
+      when:
+        - ansible_facts.services['periphery.service'] is defined
+        - ansible_facts.services['periphery.service'].state == 'running'
+
+    - name: Instalar binário verificado em /usr/local/bin/periphery
+      ansible.builtin.copy:
+        src: "{{ periphery_stage_dir.path }}/periphery"
+        dest: /usr/local/bin/periphery
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+  always:
+    - name: Remover diretório temporário privado do Periphery
+      ansible.builtin.file:
+        path: "{{ periphery_stage_dir.path }}"
+        state: absent
+      when: periphery_stage_dir.path is defined

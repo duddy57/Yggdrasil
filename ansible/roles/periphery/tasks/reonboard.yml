@@ -1,0 +1,178 @@
+---
+- name: Confirmar autorização explícita para re-onboarding destrutivo
+  ansible.builtin.assert:
+    that:
+      - periphery_confirm_reonboard | bool
+    fail_msg: >-
+      O re-onboarding substitui a identidade local e exige
+      -e komodo_confirm_reonboarding=true (ou KOMODO_CONFIRM_REONBOARDING=true).
+
+- name: Carregar e validar credenciais de re-onboarding
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Exigir chave de onboarding privilegiada (O- ou O_) para re-onboarding
+  ansible.builtin.assert:
+    that:
+      - periphery_effective_onboarding_key is match('^O[-_]')
+    fail_msg: A chave de onboarding para re-onboarding deve começar com O- ou O_.
+  no_log: true
+
+- name: Parar serviço Periphery antes do backup e rotação de identidade
+  ansible.builtin.systemd_service:
+    name: periphery
+    state: stopped
+  when: not ansible_check_mode
+
+- name: Garantir diretórios base e de backups com permissão restrita 0700
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ periphery_root_directory }}"
+    - "{{ periphery_root_directory }}/reonboard-backups"
+
+- name: Definir timestamp para backup
+  ansible.builtin.set_fact:
+    periphery_backup_ts: "{{ ansible_date_time.iso8601_basic_short }}"
+
+- name: Verificar existência dos arquivos atuais de identidade do Periphery
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ periphery_root_directory }}/periphery.config.toml"
+    - "{{ periphery_root_directory }}/keys/periphery.key"
+    - "{{ periphery_root_directory }}/keys/periphery.pub"
+    - /usr/local/bin/periphery
+  register: periphery_reonboard_stats
+
+- name: Fazer backup da configuração e chaves existentes antes da remoção
+  ansible.builtin.copy:
+    src: "{{ item.item }}"
+    dest: "{{ periphery_root_directory }}/reonboard-backups/{{ item.item | basename }}.{{ periphery_backup_ts }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ periphery_reonboard_stats.results[:3] }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - not ansible_check_mode
+    - item.stat.exists
+
+- name: Remover chaves antigas do Periphery
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ periphery_root_directory }}/keys/periphery.key"
+    - "{{ periphery_root_directory }}/keys/periphery.pub"
+  when: not ansible_check_mode
+
+- name: Registrar timestamp antes da reinicialização da identidade
+  ansible.builtin.command:
+    argv:
+      - date
+      - -u
+      - +%Y-%m-%dT%H:%M:%SZ
+  register: periphery_pre_install_ts
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Instalar binário verificado do Periphery caso ausente
+  ansible.builtin.include_tasks: binary.yml
+  when: not periphery_reonboard_stats.results[3].stat.exists
+
+- name: Renderizar nova configuração do Periphery com permissão 0600
+  ansible.builtin.template:
+    src: periphery.config.toml.j2
+    dest: "{{ periphery_root_directory }}/periphery.config.toml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Garantir unidade systemd do Periphery
+  ansible.builtin.template:
+    src: periphery.service.j2
+    dest: /etc/systemd/system/periphery.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Habilitar e iniciar serviço Periphery
+  ansible.builtin.systemd_service:
+    name: periphery
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Atualizar estado dos serviços
+  ansible.builtin.service_facts:
+  when: not ansible_check_mode
+
+- name: Confirmar que o Periphery está em execução
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.services['periphery.service'] is defined
+      - ansible_facts.services['periphery.service'].state == 'running'
+    fail_msg: O serviço Periphery não está em execução após o re-onboarding.
+  when: not ansible_check_mode
+
+- name: Aguardar confirmação de conexão com o Komodo Core
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - -u
+      - periphery
+      - --since
+      - "{{ periphery_pre_install_ts.stdout }}"
+      - --no-pager
+  register: periphery_core_login
+  until: periphery_core_login.stdout is search('Logged in to Komodo Core')
+  retries: 12
+  delay: 5
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Confirmar que o Periphery conectou ao Core
+  ansible.builtin.assert:
+    that: periphery_core_login.rc == 0
+    fail_msg: >-
+      Periphery não confirmou conexão com o Core. Verifique os logs:
+      journalctl -u periphery -n 100 --no-pager
+  when: not ansible_check_mode
+
+- name: Ler configuração reinstalada
+  ansible.builtin.slurp:
+    src: "{{ periphery_root_directory }}/periphery.config.toml"
+  register: periphery_new_config_raw
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Decodificar nova configuração
+  ansible.builtin.set_fact:
+    periphery_new_config: "{{ periphery_new_config_raw.content | b64decode }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Extrair connect_as da nova configuração
+  ansible.builtin.set_fact:
+    periphery_new_connect_as: "{{ periphery_new_config | regex_findall('(?m)^connect_as\\s*=\\s*\\x22([^\\x22]*)\\x22') | join('') }}"
+  when: not ansible_check_mode
+
+- name: Confirmar identidade do Periphery após re-onboarding
+  ansible.builtin.assert:
+    that:
+      - periphery_new_connect_as | length > 0
+      - periphery_new_connect_as == ansible_hostname
+    fail_msg: >-
+      Re-onboarding falhou! O connect_as na nova configuração é '{{ periphery_new_connect_as }}',
+      mas o hostname é '{{ ansible_hostname }}'. Verifique os logs:
+      journalctl -u periphery -n 100 --no-pager
+  when: not ansible_check_mode
