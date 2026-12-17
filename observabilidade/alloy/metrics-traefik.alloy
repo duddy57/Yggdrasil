@@ -1,0 +1,24 @@
+// -----------------------------------------------------------------------------
+// Traefik application metrics
+// -----------------------------------------------------------------------------
+
+prometheus.scrape "traefik" {
+  targets = [
+    {
+      "__address__"          = "enter_address_inside_docker_for_traefik:8082",
+      "__metrics_path__"     = "/metrics",
+      "instance"             = "traefik_container_name",
+      "service_name"         = "traefik",
+      "host_name"            = sys.env("HOST_NAME"),
+      "deployment_environment" = "enter_your_own_environment_label",
+    },
+  ]
+
+  job_name        = "traefik"
+  scrape_interval = "15s"
+  scrape_timeout  = "10s"
+
+  forward_to = [
+    prometheus.remote_write.prometheus.receiver,
+  ]
+}

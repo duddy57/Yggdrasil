@@ -1,0 +1,115 @@
+prometheus.exporter.unix "host" {
+  rootfs_path = "/rootfs"
+  sysfs_path  = "/sys"
+}
+
+discovery.relabel "host" {
+  targets = prometheus.exporter.unix.host.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("HOST_HOSTNAME")
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = discovery.relabel.host.output
+  forward_to      = [prometheus.remote_write.default.receiver]
+  scrape_interval = "15s"
+}
+
+// ==========================================
+// Métricas de Containers (equivalente cAdvisor)
+// ==========================================
+prometheus.exporter.cadvisor "containers" {
+  docker_host      = "unix:///var/run/docker.sock"
+  storage_duration = "5m"
+}
+
+discovery.relabel "containers" {
+  targets = prometheus.exporter.cadvisor.containers.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("HOST_HOSTNAME")
+  }
+}
+
+prometheus.scrape "containers" {
+  targets         = discovery.relabel.containers.output
+  forward_to      = [prometheus.remote_write.default.receiver]
+  scrape_interval = "15s"
+}
+
+// Envio de métricas para o Prometheus (remote_write)
+prometheus.remote_write "default" {
+  endpoint {
+    url = "http://" + sys.env("LGTP_HOST") + ":9090/api/v1/write"
+  }
+}
+
+// ==========================================
+// Logs de Containers Docker -> Loki
+// ==========================================
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "docker_logs" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("HOST_HOSTNAME")
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.docker_logs.output
+  forward_to    = [loki.write.default.receiver]
+  relabel_rules = discovery.relabel.docker_logs.rules
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://" + sys.env("LGTP_HOST") + ":3100/loki/api/v1/push"
+  }
+}
+
+// ==========================================
+// Traces OTLP -> Tempo
+// ==========================================
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = sys.env("LGTP_HOST") + ":4317"
+    tls {
+      insecure = true
+    }
+  }
+}

@@ -1,0 +1,139 @@
+// -----------------------------------------------------------------------------
+// Network syslog
+// External host port 514 is mapped to container port 1514 in Compose.
+// -----------------------------------------------------------------------------
+
+loki.relabel "syslog" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__syslog_connection_ip_address"]
+    target_label  = "sender_ip"
+  }
+
+  // Use the sender IP as a hostname fallback.
+  rule {
+    source_labels = ["__syslog_connection_ip_address"]
+    regex         = "(.+)"
+    target_label  = "host_name"
+  }
+
+  // Prefer the hostname carried in the syslog message when present.
+  rule {
+    source_labels = ["__syslog_message_hostname"]
+    regex         = "(.+)"
+    target_label  = "host_name"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_app_name"]
+    regex         = "(.+)"
+    target_label  = "service_name"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_severity"]
+    target_label  = "severity"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_facility"]
+    target_label  = "facility"
+  }
+}
+
+loki.source.syslog "network" {
+  listener {
+    address                         = "0.0.0.0:1514"
+    protocol                        = "tcp"
+    syslog_format                   = "rfc3164"
+    use_incoming_timestamp          = true
+    rfc3164_default_to_current_year = true
+    labels = {
+      job                    = "syslog",
+      source                 = "syslog",
+      transport              = "tcp",
+      collector_host         = sys.env("HOST_NAME"),
+      deployment_environment = "homelab",
+    }
+  }
+
+  listener {
+    address                         = "0.0.0.0:1514"
+    protocol                        = "udp"
+    syslog_format                   = "rfc3164"
+    use_incoming_timestamp          = true
+    rfc3164_default_to_current_year = true
+    udp_queue_size                  = 1000
+    labels = {
+      job                    = "syslog",
+      source                 = "syslog",
+      transport              = "udp",
+      collector_host         = sys.env("HOST_NAME"),
+      deployment_environment = "homelab",
+    }
+  }
+
+  relabel_rules = loki.relabel.syslog.rules
+  forward_to    = [loki.write.default.receiver]
+}
+// Preserve connection metadata before Alloy removes internal "__" labels.
+loki.relabel "raw_syslog" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__syslog_connection_ip_address"]
+    target_label  = "sender_ip"
+  }
+
+  rule {
+    source_labels = ["__syslog_connection_hostname"]
+    target_label  = "sender_hostname"
+  }
+}
+
+
+// Generic raw syslog listener.
+//
+// UDP and TCP both listen on container port 1515.
+// Raw TCP messages are newline-delimited by default.
+loki.source.syslog "raw" {
+  listener {
+    address            = "0.0.0.0:1515"
+    protocol           = "udp"
+    syslog_format      = "raw"
+    udp_queue_size     = 1000
+    max_message_length = 65536
+
+    labels = {
+      job                    = "raw_syslog",
+      source                 = "syslog",
+      transport              = "udp",
+      collector_host         = sys.env("HOST_NAME"),
+      deployment_environment = "homelab",
+    }
+  }
+
+  listener {
+    address            = "0.0.0.0:1515"
+    protocol           = "tcp"
+    syslog_format      = "raw"
+    max_message_length = 65536
+
+    labels = {
+      job                    = "raw_syslog",
+      source                 = "syslog",
+      transport              = "tcp",
+      collector_host         = sys.env("HOST_NAME"),
+      deployment_environment = "homelab",
+    }
+  }
+
+  relabel_rules = loki.relabel.raw_syslog.rules
+  forward_to    = [loki.process.raw_syslog.receiver]
+}
+
+
+loki.process "raw_syslog" {
+  forward_to = [loki.write.default.receiver]
+}

@@ -1,0 +1,40 @@
+// -----------------------------------------------------------------------------
+// Docker/container metrics: embedded cAdvisor
+// -----------------------------------------------------------------------------
+
+prometheus.exporter.cadvisor "docker" {
+  docker_host = "unix:///var/run/docker.sock"
+  docker_only = true
+
+  allowlisted_container_labels = [
+    "com.docker.compose.project",
+    "com.docker.compose.service",
+  ]
+}
+
+prometheus.scrape "docker" {
+  targets         = prometheus.exporter.cadvisor.docker.targets
+  job_name        = "cadvisor"
+  scrape_interval = "30s"
+  scrape_timeout  = "15s"
+  forward_to      = [prometheus.relabel.infrastructure.receiver]
+}
+
+prometheus.relabel "infrastructure" {
+  forward_to = [prometheus.remote_write.prometheus.receiver]
+
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("HOST_NAME")
+  }
+
+  rule {
+    target_label = "host_name"
+    replacement  = sys.env("HOST_NAME")
+  }
+
+  rule {
+    target_label = "deployment_environment"
+    replacement  = "enter_your_own_environment_label"
+  }
+}

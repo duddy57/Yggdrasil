@@ -1,0 +1,31 @@
+// -----------------------------------------------------------------------------
+// Shared telemetry destinations
+// -----------------------------------------------------------------------------
+
+loki.write "default" {
+  external_labels = {
+    host_name              = "enter_host_machine_name",
+    deployment_environment = "enter_your_own_environment_label",
+    site                   = "enter_your_own_homelab_site_name",
+    collector              = "name_of_your_alloy_collector",
+  }
+
+  endpoint {
+    url = "http://your_loki_service_name_or_container_name:3100/loki/api/v1/push"
+  }
+}
+
+// Prometheus must be started with --web.enable-remote-write-receiver.
+// Alloy persists the remote-write WAL under --storage.path.
+prometheus.remote_write "prometheus" {
+  external_labels = {
+    host_name              = "enter_host_machine_name",
+    deployment_environment = "enter_your_own_environment_label",
+    site                   = "enter_your_own_homelab_site_name",
+    collector              = "name_of_your_alloy_collector",
+  }
+
+ endpoint {
+    url = "http://your_prometheus_service_name_or_container_name:9090/api/v1/write"
+  }
+}
