@@ -50,3 +50,7 @@ minio.*
 n8n*
 postgres.*
 redis*
+
+# Stacks centrais revisadas para Asgard (sem credenciais embutidas).
+!composes/core/postgres.compose.yml
+!composes/core/minio.compose.yml

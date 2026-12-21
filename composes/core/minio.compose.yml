@@ -1,0 +1,32 @@
+name: minio
+
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z-arm64
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER_REDIRECT_URL: http://${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:9001
+    ports:
+      - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:9000:9000"
+      - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    cpus: 0.5
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  minio-data:
