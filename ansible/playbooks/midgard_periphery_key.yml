@@ -1,0 +1,36 @@
+---
+# Atualiza somente a chave de onboarding do Periphery já instalado em Midgard.
+# A chave fica em Vault exclusivo do host, nunca em -e ou no histórico do shell.
+- name: Atualizar chave de onboarding do Periphery em Midgard
+  hosts: midgard
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../inventory/vault/periphery_midgard.yml
+  tasks:
+    - name: Validar chave privilegiada
+      ansible.builtin.assert:
+        that:
+          - periphery_midgard_onboarding_key is match('^O[-_][A-Za-z0-9_-]+$')
+      no_log: true
+
+    - name: Verificar configuração existente
+      ansible.builtin.stat:
+        path: /etc/komodo/periphery.config.toml
+      register: periphery_config
+
+    - name: Exigir configuração existente
+      ansible.builtin.assert:
+        that: periphery_config.stat.isreg | default(false)
+
+    - name: Atualizar apenas a chave do Midgard
+      ansible.builtin.lineinfile:
+        path: /etc/komodo/periphery.config.toml
+        regexp: '^onboarding_key\s*='
+        line: "onboarding_key = {{ periphery_midgard_onboarding_key | to_json }}"
+        owner: root
+        group: root
+        mode: "0600"
+        backup: true
+        validate: "python3 -c 'import tomllib,sys; tomllib.load(open(sys.argv[1],\"rb\"))' %s"
+      no_log: true

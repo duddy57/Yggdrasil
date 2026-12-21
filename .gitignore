@@ -33,7 +33,11 @@ forgejo.compose.yml
 pocketid.compose.yml
 runner.compose.yml
 
-home/
+caju.compose.yml
+gym.compose.yml
+media.compose.yml
+penpot.compose.yml
+
 prod/
 
 backup.compose.yml

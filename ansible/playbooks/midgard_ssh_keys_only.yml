@@ -1,0 +1,28 @@
+---
+# Execute somente após validar SSH por chave para duddy e ansible.
+- name: Desativar autenticação por senha no SSH do Midgard
+  hosts: midgard
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Exigir chave pública para acesso SSH
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/01-keys-only.conf
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      register: ssh_keys_only
+
+    - name: Validar configuração SSH consolidada
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Recarregar SSH sem derrubar sessões existentes
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      when: ssh_keys_only.changed

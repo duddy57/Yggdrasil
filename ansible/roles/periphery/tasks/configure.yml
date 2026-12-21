@@ -33,7 +33,19 @@
     owner: root
     group: root
     mode: "0600"
+    backup: true
   register: periphery_endpoint_update
+
+- name: Restringir listener local do Periphery
+  ansible.builtin.lineinfile:
+    path: "{{ periphery_root_directory }}/periphery.config.toml"
+    regexp: '^bind_ip\s*='
+    line: 'bind_ip = "{{ periphery_bind_ip }}"'
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  register: periphery_bind_update
 
 - name: Registrar horário antes de reiniciar o Periphery
   ansible.builtin.command:
@@ -44,7 +56,7 @@
   register: periphery_configure_ts
   changed_when: false
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
 
 - name: Reiniciar Periphery para aplicar o endpoint
@@ -52,13 +64,13 @@
     name: periphery
     state: restarted
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
 
 - name: Atualizar estado do serviço Periphery
   ansible.builtin.service_facts:
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
 
 - name: Confirmar que o serviço Periphery está em execução
@@ -68,7 +80,7 @@
       - ansible_facts.services['periphery.service'].state == 'running'
     fail_msg: O serviço Periphery não está em execução após a alteração do endpoint.
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
 
 - name: Aguardar confirmação de conexão com o Komodo Core
@@ -87,7 +99,7 @@
   changed_when: false
   failed_when: false
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
 
 - name: Confirmar conexão do Periphery com o Komodo Core
@@ -98,5 +110,5 @@
       Periphery não confirmou conexão com o Core. Verifique:
       journalctl -u periphery -n 100 --no-pager
   when:
-    - periphery_endpoint_update.changed
+    - periphery_endpoint_update.changed or periphery_bind_update.changed
     - not ansible_check_mode
