@@ -7,8 +7,19 @@ http:
       service: minio-s3
       tls:
         certResolver: cloudflare
+    finance-web:
+      rule: Host(`finance.sperium.net`)
+      entryPoints:
+        - websecure
+      service: finance-web
+      tls:
+        certResolver: cloudflare
   services:
     minio-s3:
       loadBalancer:
         servers:
           - url: http://minio:9000
+    finance-web:
+      loadBalancer:
+        servers:
+          - url: http://100.125.60.154:7002

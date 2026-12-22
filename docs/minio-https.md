@@ -2,9 +2,11 @@
 
 `composes/core/minio-https.compose.yml` é uma stack Komodo **separada** da
 stack MinIO existente. Usa Traefik v3.7.17 com provedor de arquivo (sem socket
-Docker, provedor Docker, dashboard ou regra curinga), roteando apenas
+Docker, provedor Docker, dashboard ou regra curinga), roteando
 `https://s3.sperium.net` para `http://minio:9000` na rede Docker externa
-`minio_default`. Publica somente `100.125.232.245:443` (NetBird); a porta
+`minio_default` e `https://finance.sperium.net` para o web OpenMonetis no
+Muspelheim (`http://100.125.60.154:7002`, via NetBird). Publica somente
+`100.125.232.245:443` (NetBird); a porta
 443 pública **não** deve ser aberta. A console MinIO na porta 9001 não passa
 por este proxy; não altere a stack MinIO por causa deste procedimento.
 
@@ -29,6 +31,13 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   alcançá-lo, mesmo que o nome seja público. Alternativamente, use DNS privado
   para os peers NetBird. A emissão ACME DNS-01 verifica somente o TXT no DNS
   público via Cloudflare; não requer A público nem 80/443 abertos na Internet.
+- Para a rota web, crie também A `finance.sperium.net` →
+  `100.125.232.245` em **DNS only** (ou DNS privado equivalente). Permita
+  clientes autorizados → Asgard `100.125.232.245:443` e Asgard/contêiner
+  Traefik → Muspelheim `100.125.60.154:7002` pelas políticas NetBird e
+  firewall. Não publique 443 nem 7002 na Internet e não abra portas públicas
+  adicionais. Confira que o contêiner alcança o upstream: o acesso do host
+  sozinho não garante roteamento/firewall da rede Docker.
 - Crie token Cloudflare de escopo mínimo para a zona `sperium.net`: permissões
   **Zone:DNS:Edit** e **Zone:Zone:Read**, restritas à zona. Guarde o token
   somente como segredo Komodo, nunca no Git, logs ou comando compartilhado.
@@ -81,7 +90,22 @@ validade: Traefik renova automaticamente via DNS-01 enquanto o token estiver
 válido e o volume ACME gravável. Evite recriar/remover o volume para não perder
 estado nem provocar limites de emissão.
 
-Rollback: pare/remova **somente** a stack `minio-https` no Komodo, sem remover
+Para a rota web, após publicar o arquivo auxiliar no checkout Git da stack
+`minio-https`, faça **redeploy da stack Git `minio-https` no Komodo**, não
+da stack `finance` pelo agente. Confirme que o arquivo montado foi atualizado
+e que o Traefik recarregou a configuração. De um cliente NetBird autorizado,
+teste `curl -v https://finance.sperium.net/` (sem `-k`) e valide o certificado
+para `finance.sperium.net`, a UI/login e a rota S3 existente. DNS-01 emite
+certificado para o novo host sem exigir 443 público. Veja `docs/finance.md`
+para as URLs de autenticação e para verificar os recursos servidos via HTTPS.
+
+Rollback **apenas da rota web**: remova somente o router e service
+`finance-web` do arquivo dinâmico, redeploy `minio-https` via Git no Komodo
+e remova o registro A `finance.sperium.net`; preserve `minio-s3`, o registro
+`s3.sperium.net`, a stack e o volume ACME para não interromper o S3.
+
+Rollback **do proxy inteiro** (também interrompe a API S3): pare/remova
+**somente** a stack `minio-https` no Komodo, sem remover
 o volume `minio-https_acme-data` ou a stack/volume MinIO. Clientes que
 permitem HTTP podem usar temporariamente `http://100.125.232.245:9000` na
 NetBird se a política permitir; **OpenMonetis 0.24.0 não aceita esse
