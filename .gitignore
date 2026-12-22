@@ -30,7 +30,6 @@ ansible/inventory/vault/*.yml
 ## Composes(DEV)
 homeserver.*
 forgejo.compose.yml
-finance.compose.yml
 pocketid.compose.yml
 runner.compose.yml
 
