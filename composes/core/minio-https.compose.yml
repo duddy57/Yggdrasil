@@ -1,0 +1,37 @@
+name: minio-https
+
+services:
+  traefik:
+    image: traefik:v3.7.17
+    restart: unless-stopped
+    command:
+      - --entrypoints.websecure.address=:443
+      - --providers.docker=false
+      - --providers.file.filename=/etc/traefik/minio-https.dynamic.yml
+      - --certificatesresolvers.cloudflare.acme.email=${ACME_EMAIL:?Set ACME_EMAIL}
+      - --certificatesresolvers.cloudflare.acme.storage=/acme/acme.json
+      - --certificatesresolvers.cloudflare.acme.dnschallenge.provider=cloudflare
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?Set CF_DNS_API_TOKEN}
+    ports:
+      - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:443:443"
+    networks:
+      - minio
+    volumes:
+      - ./minio-https.dynamic.yml:/etc/traefik/minio-https.dynamic.yml:ro
+      - acme-data:/acme
+    cpus: 0.5
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+networks:
+  minio:
+    external: true
+    name: minio_default
+
+volumes:
+  acme-data:

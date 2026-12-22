@@ -1,0 +1,14 @@
+http:
+  routers:
+    minio-s3:
+      rule: Host(`s3.sperium.net`)
+      entryPoints:
+        - websecure
+      service: minio-s3
+      tls:
+        certResolver: cloudflare
+  services:
+    minio-s3:
+      loadBalancer:
+        servers:
+          - url: http://minio:9000

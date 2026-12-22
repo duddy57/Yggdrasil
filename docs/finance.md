@@ -19,7 +19,7 @@ S3_ACCESS_KEY_ID=[[OPENMONETIS_S3_ACCESS_KEY_ID]]
 S3_SECRET_ACCESS_KEY=[[OPENMONETIS_S3_SECRET_ACCESS_KEY]]
 S3_BUCKET=finance
 S3_REGION=us-east-1
-S3_ENDPOINT=http://100.125.232.245:9000
+S3_ENDPOINT=https://s3.sperium.net
 MUSPELHEIM_NETBIRD_IP=<ip-netbird-do-muspelheim>
 APP_PORT=<porta-privada>
 ```
@@ -32,4 +32,9 @@ provedor OIDC genérico configurável.
 
 Pré-voo: confirme conectividade do Muspelheim ao PostgreSQL em `100.125.232.245:5432` e à API MinIO em `100.125.232.245:9000` via NetBird, permissões da role no banco e da chave no bucket, e acesso dos clientes à porta web pelo IP NetBird. Verifique firewall e binds no Asgard e no Muspelheim. O migrator precisa terminar com sucesso antes da API e do worker; o web aguarda a API saudável. Confira recursos **disponíveis** (CPU/RAM/disco) no Muspelheim e estratégia de backup do banco e bucket antes de implantar; a capacidade livre não foi inventariada.
 
-O endpoint MinIO disponível usa HTTP apenas na rede privada NetBird. A documentação upstream recomenda **HTTPS para S3 em produção**; trate o uso de HTTP como decisão explícita de risco e providencie HTTPS antes de uso produtivo. Não use a console MinIO como endpoint S3.
+**Bloqueio para produção:** a API do OpenMonetis 0.24.0 rejeita
+`S3_ENDPOINT` em HTTP (`S3_ENDPOINT must use HTTPS in production`).
+O MinIO em `100.125.232.245:9000` serve apenas HTTP; use
+`https://s3.sperium.net` somente depois de implantar e validar o proxy
+privado descrito em `docs/minio-https.md`. Não contorne a validação
+mudando `NODE_ENV` e não use a console MinIO (porta 9001) como endpoint S3.
