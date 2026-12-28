@@ -1,0 +1,26 @@
+name: openbot
+
+services:
+  openbot:
+    image: ghcr.io/openbot-hub/openbot:${OPENBOT_VERSION:?Set a pinned OPENBOT_VERSION in Komodo}
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+    security_opt:
+      - seccomp=./openbot.seccomp.json
+      - no-new-privileges:true
+    shm_size: 1g
+    stop_grace_period: 60s
+    volumes:
+      - openbot-data:/data
+    cpus: 2.0
+    mem_limit: 4g
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  openbot-data:
