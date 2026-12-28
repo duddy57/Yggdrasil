@@ -1,0 +1,25 @@
+id: asgard-docker
+superplaneUrl: http://superplane-app:8000
+reconciliation:
+  pollTimeout: 30s
+  errorRetryInterval: 10s
+http:
+  requestTimeout: 60s
+fleets:
+  - id: e1-large-arm64
+    provider: docker
+    runnerVersion: v0.7.1
+    warmCapacity: 0
+    maxCapacity: 2
+    spec:
+      operatingSystem: linux
+      architecture: arm64
+      cpuMillicores: 1000
+      memoryMb: 2048
+      diskGb: 10
+      capabilities: []
+    docker:
+      image: ghcr.io/superplanehq/runner:v0.7.1
+      architecture: arm64
+      runnerApiUrl: http://superplane-app:8000
+      network: superplane_default

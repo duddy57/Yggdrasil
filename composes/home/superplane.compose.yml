@@ -1,0 +1,156 @@
+name: superplane
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "3"
+
+services:
+  prepare-volumes:
+    image: busybox:1.36
+    restart: "no"
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /blobs /logs && chown -R 65534:65534 /blobs /logs"]
+    volumes:
+      - blob-data:/blobs
+      - runner-active-logs:/logs
+    cpus: 0.25
+    mem_limit: 128m
+    logging: *default-logging
+
+  app:
+    image: ghcr.io/superplanehq/superplane:${SUPERPLANE_VERSION:?Set a pinned SUPERPLANE_VERSION in Komodo}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      prepare-volumes:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APPLICATION_NAME: superplane
+      SUPERPLANE_VERSION: ${SUPERPLANE_VERSION:?Set a pinned SUPERPLANE_VERSION in Komodo}
+      SUPERPLANE_INSTALLATION_TYPE: single-host
+      SUPERPLANE_BILLING_ENABLED: ${SUPERPLANE_BILLING_ENABLED:-no}
+      SUPERPLANE_BEACON_ENABLED: ${SUPERPLANE_BEACON_ENABLED:-yes}
+      OTEL_ENABLED: ${OTEL_ENABLED:-no}
+
+      SUPERPLANE_DOMAIN: ${SUPERPLANE_DOMAIN:-superplane.sperium.net}
+      BASE_URL: ${BASE_URL:-https://superplane.sperium.net}
+      WEBHOOKS_BASE_URL: ${WEBHOOKS_BASE_URL:-https://superplane.sperium.net}
+      PUBLIC_API_BASE_PATH: /api/v1
+      WEB_BASE_PATH: ""
+      REDIRECT_HTTP_REQUESTS: ${REDIRECT_HTTP_REQUESTS:-yes}
+
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-superplane}
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in Komodo}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in Komodo}
+      POSTGRES_DB_SSL: ${POSTGRES_DB_SSL:-false}
+
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in Komodo}
+
+      BLOB_STORAGE_PROVIDER: filesystem
+      BLOB_STORAGE_LOCAL_PATH: /var/lib/superplane/blobs
+      BLOB_STORAGE_SIGNING_KEY: ${BLOB_STORAGE_SIGNING_KEY:?Set BLOB_STORAGE_SIGNING_KEY in Komodo}
+
+      SWAGGER_BASE_PATH: /app/api/swagger
+      RBAC_MODEL_PATH: /app/rbac/rbac_model.conf
+      RBAC_ORG_POLICY_PATH: /app/rbac/rbac_org_policy.csv
+      TEMPLATE_DIR: /app/templates
+
+      ENCRYPTION_MASTER_KEYS: ${ENCRYPTION_MASTER_KEYS:?Set ENCRYPTION_MASTER_KEYS in Komodo}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in Komodo}
+      OIDC_KEYS_PATH: /app/oidc-keys
+      FLEET_MANAGER_API_TOKEN: ${FLEET_MANAGER_API_TOKEN:?Set FLEET_MANAGER_API_TOKEN in Komodo}
+
+      OWNER_SETUP_ENABLED: ${OWNER_SETUP_ENABLED:-yes}
+      BLOCK_SIGNUP: ${BLOCK_SIGNUP:-yes}
+      ENABLE_PASSWORD_LOGIN: ${ENABLE_PASSWORD_LOGIN:-yes}
+
+      START_PUBLIC_API: "yes"
+      START_WEB_SERVER: "yes"
+      START_EVENT_DISTRIBUTER: "yes"
+      START_CONSUMERS: "yes"
+      START_EVENT_ROUTER: "yes"
+      START_RUN_FINALIZER: "yes"
+      START_RUN_INITIALIZER: "yes"
+      START_NODE_EXECUTOR: "yes"
+      START_EXECUTION_TERMINATOR: "yes"
+      START_NODE_QUEUE_WORKER: "yes"
+      START_NODE_REQUEST_WORKER: "yes"
+      START_APP_MESSAGE_WORKER: "yes"
+      START_INTEGRATION_REQUEST_WORKER: "yes"
+      START_WEBHOOK_PROVISIONER: "yes"
+      START_WEBHOOK_CLEANUP_WORKER: "yes"
+      START_INTEGRATION_CLEANUP_WORKER: "yes"
+      START_CANVAS_CLEANUP_WORKER: "yes"
+      START_NODE_REQUEST_CLEANUP_WORKER: "yes"
+      START_ORGANIZATION_CLEANUP_WORKER: "yes"
+      START_FACTORY_CLEANUP_WORKER: "yes"
+      START_FILE_CLEANUP_WORKER: "yes"
+      START_FACTORY_VELOCITY_SYNC_WORKER: "yes"
+      START_PRICE_BOOK_SYNC_WORKER: "yes"
+      START_SEAT_RENEWAL_SYNC_WORKER: "yes"
+      START_PLANNING_SESSION_CLEANUP_WORKER: "yes"
+      START_EVENT_RETENTION_WORKER: "yes"
+      START_VCS_PROVIDER_CATALOG_WORKER: "yes"
+      START_RUNNER_API: ${START_RUNNER_API:-yes}
+      START_RUNNER_LOG_COMPACTOR: ${START_RUNNER_LOG_COMPACTOR:-yes}
+      START_RUNNER_CLEANUP_WORKER: ${START_RUNNER_CLEANUP_WORKER:-yes}
+      START_RUNNER_TASK_SCHEDULER: ${START_RUNNER_TASK_SCHEDULER:-yes}
+      RUNNER_ACTIVE_LOG_FS_PATH: /var/lib/superplane/runner-active-logs
+      RUNNER_STABLE_VERSION: ${RUNNER_STABLE_VERSION:-v0.7.1}
+      SUPERPLANE_RUNNER_MAX_CAPACITY: ${SUPERPLANE_RUNNER_MAX_CAPACITY:-2}
+      SUPERPLANE_RUNNER_WARM_CAPACITY: ${SUPERPLANE_RUNNER_WARM_CAPACITY:-0}
+
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-SuperPlane}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+    volumes:
+      - ${OIDC_KEYS_HOST_PATH:-/opt/superplane/oidc}:/app/oidc-keys:ro
+      - blob-data:/var/lib/superplane/blobs
+      - runner-active-logs:/var/lib/superplane/runner-active-logs
+    networks:
+      default:
+        aliases:
+          - superplane-app
+      postgres: {}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+    cpus: 1.0
+    mem_limit: 1536m
+    logging: *default-logging
+
+  fleet-manager:
+    image: ghcr.io/superplanehq/fleet-manager:${FLEET_MANAGER_VERSION:-v0.3.0-docker}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      INSTALLATION_ADMIN_TOKEN: ${FLEET_MANAGER_API_TOKEN:?Set FLEET_MANAGER_API_TOKEN in Komodo}
+      FLEET_MANAGER_API_TOKEN: ${FLEET_MANAGER_API_TOKEN:?Set FLEET_MANAGER_API_TOKEN in Komodo}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./superplane.fleet-manager.yaml:/etc/superplane/fleet-manager.yaml:ro
+    networks:
+      - default
+    cpus: 0.5
+    mem_limit: 512m
+    logging: *default-logging
+
+networks:
+  postgres:
+    external: true
+    name: postgres-asgard_default
+
+volumes:
+  blob-data:
+  runner-active-logs:
