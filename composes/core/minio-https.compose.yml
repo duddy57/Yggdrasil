@@ -21,6 +21,9 @@ services:
         aliases:
           - s3.sperium.net
           - finance.sperium.net
+      superplane:
+        aliases:
+          - superplane.sperium.net
     volumes:
       - ./minio-https.dynamic.yml:/etc/traefik/minio-https.dynamic.yml:ro
       - acme-data:/acme
@@ -39,6 +42,9 @@ networks:
   finance:
     external: true
     name: finance_default
+  superplane:
+    external: true
+    name: superplane_default
 
 volumes:
   acme-data:

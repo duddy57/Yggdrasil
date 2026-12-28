@@ -4,8 +4,10 @@
 stack MinIO existente. Usa Traefik v3.7.17 com provedor de arquivo (sem socket
 Docker, provedor Docker, dashboard ou regra curinga), roteando
 `https://s3.sperium.net` para `http://minio:9000` na rede Docker externa
-`minio_default` e `https://finance.sperium.net` para `http://finance-web:7002`
-na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard).
+`minio_default`, `https://finance.sperium.net` para `http://finance-web:7002`
+na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard) e
+`https://superplane.sperium.net` para `http://superplane-app:8000` na rede
+Docker externa `superplane_default` (SuperPlane no próprio Asgard).
 Publica somente `100.125.232.245:443` (NetBird); a porta
 443 pública **não** deve ser aberta. A console MinIO na porta 9001 não passa
 por este proxy; não altere a stack MinIO por causa deste procedimento.
@@ -42,6 +44,12 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   Traefik declara os aliases `s3.sperium.net` e `finance.sperium.net` para que
   `api`/`web` do `finance` cheguem ao proxy via Docker local, sem hairpin pelo
   IP NetBird do host.
+- Para a rota do SuperPlane, crie A `superplane.sperium.net` →
+  `100.125.232.245` em **DNS only** (ou DNS privado equivalente). Suba a stack
+  `superplane` (`composes/home/superplane.compose.yml`) em Asgard **antes** do
+  redeploy de `minio-https` para criar a rede externa `superplane_default` com
+  o alias `superplane-app`. Na rede `superplane_default`, o Traefik declara o
+  alias `superplane.sperium.net`. Veja `docs/superplane.md`.
 - Crie token Cloudflare de escopo mínimo para a zona `sperium.net`: permissões
   **Zone:DNS:Edit** e **Zone:Zone:Read**, restritas à zona. Guarde o token
   somente como segredo Komodo, nunca no Git, logs ou comando compartilhado.
@@ -110,6 +118,13 @@ seja removida, remova a rede externa `finance` de
 Em seguida, faça redeploy de `minio-https` via Git no Komodo e remova o
 registro A `finance.sperium.net`; preserve `minio-s3`, o registro
 `s3.sperium.net`, a stack e o volume ACME para não interromper o S3.
+
+Rollback **apenas da rota `superplane-web`**: remova o router e service
+`superplane-web` do arquivo dinâmico e, caso a stack `superplane` (rede
+`superplane_default`) também seja removida, remova a rede externa `superplane`
+de `composes/core/minio-https.compose.yml` para não impedir a recriação do
+proxy. Em seguida, faça redeploy de `minio-https` via Git no Komodo e remova o
+registro A `superplane.sperium.net`.
 
 Rollback **do proxy inteiro** (também interrompe a API S3): pare/remova
 **somente** a stack `minio-https` no Komodo, sem remover

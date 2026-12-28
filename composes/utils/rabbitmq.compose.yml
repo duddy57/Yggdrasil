@@ -1,0 +1,32 @@
+name: rabbitmq
+
+services:
+  rabbitmq:
+    image: rabbitmq:${RABBITMQ_VERSION:-3.8.17-management-alpine}
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in Komodo}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in Komodo}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:-/}
+    ports:
+      - "${RABBITMQ_NETBIRD_IP:?Set RABBITMQ_NETBIRD_IP in Komodo}:5672:5672"
+      - "${RABBITMQ_NETBIRD_IP:?Set RABBITMQ_NETBIRD_IP in Komodo}:15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    cpus: 0.5
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  rabbitmq-data:
