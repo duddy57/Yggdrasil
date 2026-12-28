@@ -22,4 +22,4 @@ http:
     finance-web:
       loadBalancer:
         servers:
-          - url: http://100.125.232.245:7002
+          - url: http://finance-web:7002

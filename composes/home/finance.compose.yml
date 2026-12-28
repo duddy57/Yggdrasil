@@ -3,11 +3,23 @@ name: financas
 x-database-environment: &database-environment
   DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in Komodo}
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "3"
+
 services:
   migrator:
     image: ghcr.io/felipegcoutinho/openmonetis-migrator:${OPENMONETIS_VERSION:?Set a pinned OPENMONETIS_VERSION}
     restart: "no"
     environment: *database-environment
+    networks:
+      - default
+      - postgres
+    cpus: 0.5
+    mem_limit: 512m
+    logging: *default-logging
 
   api:
     image: ghcr.io/felipegcoutinho/openmonetis-api:${OPENMONETIS_VERSION:?Set a pinned OPENMONETIS_VERSION}
@@ -47,6 +59,12 @@ services:
     depends_on:
       migrator:
         condition: service_completed_successfully
+    networks:
+      - default
+      - postgres
+    cpus: 1.0
+    mem_limit: 1g
+    logging: *default-logging
 
   recurring-worker:
     image: ghcr.io/felipegcoutinho/openmonetis-api:${OPENMONETIS_VERSION:?Set a pinned OPENMONETIS_VERSION}
@@ -63,6 +81,12 @@ services:
     depends_on:
       migrator:
         condition: service_completed_successfully
+    networks:
+      - default
+      - postgres
+    cpus: 0.5
+    mem_limit: 512m
+    logging: *default-logging
 
   web:
     image: ghcr.io/felipegcoutinho/openmonetis-web:${OPENMONETIS_VERSION:?Set a pinned OPENMONETIS_VERSION}
@@ -73,8 +97,18 @@ services:
       S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET in Komodo}
       S3_ENDPOINT: ${S3_ENDPOINT:?Set S3_ENDPOINT in Komodo}
       S3_REGION: ${S3_REGION:?Set S3_REGION in Komodo}
-    ports:
-      - "${FINANCE_BIND_IP:?Set FINANCE_BIND_IP in Komodo}:${APP_PORT:?Set APP_PORT in Komodo}:7002"
+    networks:
+      default:
+        aliases:
+          - finance-web
     depends_on:
       api:
         condition: service_healthy
+    cpus: 0.5
+    mem_limit: 512m
+    logging: *default-logging
+
+networks:
+  postgres:
+    external: true
+    name: postgres-asgard_default

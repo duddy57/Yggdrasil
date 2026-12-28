@@ -16,7 +16,11 @@ services:
     ports:
       - "${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP}:443:443"
     networks:
-      - minio
+      minio: {}
+      finance:
+        aliases:
+          - s3.sperium.net
+          - finance.sperium.net
     volumes:
       - ./minio-https.dynamic.yml:/etc/traefik/minio-https.dynamic.yml:ro
       - acme-data:/acme
@@ -32,6 +36,9 @@ networks:
   minio:
     external: true
     name: minio_default
+  finance:
+    external: true
+    name: finance_default
 
 volumes:
   acme-data:

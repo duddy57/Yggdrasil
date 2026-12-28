@@ -4,9 +4,9 @@
 stack MinIO existente. Usa Traefik v3.7.17 com provedor de arquivo (sem socket
 Docker, provedor Docker, dashboard ou regra curinga), roteando
 `https://s3.sperium.net` para `http://minio:9000` na rede Docker externa
-`minio_default` e `https://finance.sperium.net` para o web OpenMonetis no
-Muspelheim (`http://100.125.60.154:7002`, via NetBird). Publica somente
-`100.125.232.245:443` (NetBird); a porta
+`minio_default` e `https://finance.sperium.net` para `http://finance-web:7002`
+na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard).
+Publica somente `100.125.232.245:443` (NetBird); a porta
 443 pública **não** deve ser aberta. A console MinIO na porta 9001 não passa
 por este proxy; não altere a stack MinIO por causa deste procedimento.
 
@@ -33,11 +33,15 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   público via Cloudflare; não requer A público nem 80/443 abertos na Internet.
 - Para a rota web, crie também A `finance.sperium.net` →
   `100.125.232.245` em **DNS only** (ou DNS privado equivalente). Permita
-  clientes autorizados → Asgard `100.125.232.245:443` e Asgard/contêiner
-  Traefik → Muspelheim `100.125.60.154:7002` pelas políticas NetBird e
-  firewall. Não publique 443 nem 7002 na Internet e não abra portas públicas
-  adicionais. Confira que o contêiner alcança o upstream: o acesso do host
-  sozinho não garante roteamento/firewall da rede Docker.
+  clientes autorizados → Asgard `100.125.232.245:443` pelas políticas NetBird
+  e firewall; não publique `443` nem `7002` na Internet e não abra portas
+  públicas adicionais. Como o `finance` roda no próprio Asgard, a stack
+  `finance` (`composes/home/finance.compose.yml`) precisa estar implantada
+  **antes** do redeploy de `minio-https` para criar a rede externa
+  `finance_default` com o alias `finance-web`. Na rede `finance_default`, o
+  Traefik declara os aliases `s3.sperium.net` e `finance.sperium.net` para que
+  `api`/`web` do `finance` cheguem ao proxy via Docker local, sem hairpin pelo
+  IP NetBird do host.
 - Crie token Cloudflare de escopo mínimo para a zona `sperium.net`: permissões
   **Zone:DNS:Edit** e **Zone:Zone:Read**, restritas à zona. Guarde o token
   somente como segredo Komodo, nunca no Git, logs ou comando compartilhado.
@@ -99,9 +103,12 @@ para `finance.sperium.net`, a UI/login e a rota S3 existente. DNS-01 emite
 certificado para o novo host sem exigir 443 público. Veja `docs/finance.md`
 para as URLs de autenticação e para verificar os recursos servidos via HTTPS.
 
-Rollback **apenas da rota web**: remova somente o router e service
-`finance-web` do arquivo dinâmico, redeploy `minio-https` via Git no Komodo
-e remova o registro A `finance.sperium.net`; preserve `minio-s3`, o registro
+Rollback **apenas da rota web**: remova o router e service `finance-web` do
+arquivo dinâmico e, caso a stack `finance` (rede `finance_default`) também
+seja removida, remova a rede externa `finance` de
+`composes/core/minio-https.compose.yml` para não impedir a recriação do proxy.
+Em seguida, faça redeploy de `minio-https` via Git no Komodo e remova o
+registro A `finance.sperium.net`; preserve `minio-s3`, o registro
 `s3.sperium.net`, a stack e o volume ACME para não interromper o S3.
 
 Rollback **do proxy inteiro** (também interrompe a API S3): pare/remova
