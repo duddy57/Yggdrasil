@@ -21,9 +21,11 @@ services:
         aliases:
           - s3.sperium.net
           - finance.sperium.net
+          - pocketid.sperium.net
       superplane:
         aliases:
           - superplane.sperium.net
+          - pocketid.sperium.net
     volumes:
       - ./minio-https.dynamic.yml:/etc/traefik/minio-https.dynamic.yml:ro
       - acme-data:/acme

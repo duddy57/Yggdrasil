@@ -21,6 +21,13 @@ http:
       service: superplane-web
       tls:
         certResolver: cloudflare
+    pocketid-web:
+      rule: Host(`pocketid.sperium.net`)
+      entryPoints:
+        - websecure
+      service: pocketid-web
+      tls:
+        certResolver: cloudflare
   services:
     minio-s3:
       loadBalancer:
@@ -34,3 +41,7 @@ http:
       loadBalancer:
         servers:
           - url: http://superplane-app:8000
+    pocketid-web:
+      loadBalancer:
+        servers:
+          - url: http://100.125.60.154:1411

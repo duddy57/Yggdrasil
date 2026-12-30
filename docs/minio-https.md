@@ -5,9 +5,11 @@ stack MinIO existente. Usa Traefik v3.7.17 com provedor de arquivo (sem socket
 Docker, provedor Docker, dashboard ou regra curinga), roteando
 `https://s3.sperium.net` para `http://minio:9000` na rede Docker externa
 `minio_default`, `https://finance.sperium.net` para `http://finance-web:7002`
-na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard) e
+na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard),
 `https://superplane.sperium.net` para `http://superplane-app:8000` na rede
-Docker externa `superplane_default` (SuperPlane no próprio Asgard).
+Docker externa `superplane_default` (SuperPlane no próprio Asgard) e
+`https://pocketid.sperium.net` para `http://100.125.60.154:1411` (Pocket ID
+v3 no Muspelheim via NetBird).
 Publica somente `100.125.232.245:443` (NetBird); a porta
 443 pública **não** deve ser aberta. A console MinIO na porta 9001 não passa
 por este proxy; não altere a stack MinIO por causa deste procedimento.
@@ -50,6 +52,14 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   redeploy de `minio-https` para criar a rede externa `superplane_default` com
   o alias `superplane-app`. Na rede `superplane_default`, o Traefik declara o
   alias `superplane.sperium.net`. Veja `docs/superplane.md`.
+- Para a rota do Pocket ID, crie A `pocketid.sperium.net` →
+  `100.125.232.245` em **DNS only** (ou DNS privado equivalente). O Pocket ID
+  v3 roda no **Muspelheim** com SQLite (`composes/core/pocketid.compose.yml`):
+  libere **Asgard (contêiner Traefik) → Muspelheim `100.125.60.154:1411`** nas
+  políticas NetBird e firewall (não há rede externa do Pocket ID em Asgard).
+  O Traefik mantém o alias `pocketid.sperium.net` em `finance_default` e
+  `superplane_default` para evitar hairpin em chamadas OIDC server-to-server
+  dentro de Asgard. Veja `docs/pocketid.md`.
 - Crie token Cloudflare de escopo mínimo para a zona `sperium.net`: permissões
   **Zone:DNS:Edit** e **Zone:Zone:Read**, restritas à zona. Guarde o token
   somente como segredo Komodo, nunca no Git, logs ou comando compartilhado.
@@ -125,6 +135,11 @@ Rollback **apenas da rota `superplane-web`**: remova o router e service
 de `composes/core/minio-https.compose.yml` para não impedir a recriação do
 proxy. Em seguida, faça redeploy de `minio-https` via Git no Komodo e remova o
 registro A `superplane.sperium.net`.
+
+Rollback **apenas da rota `pocketid-web`**: remova o router e service
+`pocketid-web` do arquivo dinâmico e os aliases `pocketid.sperium.net` de
+`composes/core/minio-https.compose.yml`. Em seguida, faça redeploy de
+`minio-https` via Git no Komodo e remova o registro A `pocketid.sperium.net`.
 
 Rollback **do proxy inteiro** (também interrompe a API S3): pare/remova
 **somente** a stack `minio-https` no Komodo, sem remover
