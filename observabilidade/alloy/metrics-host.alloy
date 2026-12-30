@@ -1,7 +1,3 @@
-// -----------------------------------------------------------------------------
-// Host metrics: embedded node_exporter
-// -----------------------------------------------------------------------------
-
 prometheus.exporter.unix "host" {
   sysfs_path               = "/sys"
   rootfs_path              = "/rootfs"

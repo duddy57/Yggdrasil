@@ -50,11 +50,17 @@ crie a chave de onboarding no Komodo e guarde-a em Vault local. O Periphery
 
 ## Prometheus, Loki, Tempo e Grafana
 
-`composes/utils/lgtp.compose.yml` é standalone e usa os arquivos versionados
-em `observabilidade/` por bind read-only. Portanto, o **repositório inteiro**
-precisa existir no host/caminho de execução do Compose (inclusive quando
-gerenciado pelo Komodo). O Compose recusa criar arquivos de configuração
-ausentes como diretórios. Os dados usam volumes nomeados. Um serviço
+`composes/utils/lgtp.compose.yml` é standalone e monta os arquivos
+gerenciados pelo Ansible em `/srv/docker/config/observabilidade/` (por padrão;
+customizável via `OBSERVABILIDADE_CONFIG_DIR`) por bind read-only. Execute
+`uv run ansible-playbook playbooks/observabilidade_config.yml` em `ansible/`
+(grupo `observabilidade`, apenas `asgard`) para copiar os arquivos de
+`observabilidade/` (`prometheus/prometheus.yaml`, `loki/loki-config.yaml`,
+`tempo/tempo.yaml` e `grafana/datasources.yml` → `provisioning/datasources/`)
+antes de subir ou recarregar a stack. O Compose recusa criar arquivos de
+configuração ausentes como diretórios. A retenção do Prometheus é configurada
+pela flag `--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-7d}`
+(nunca dentro de `prometheus.yaml`). Os dados usam volumes nomeados. Um serviço
 `init-volumes` ajusta permissões dos volumes no primeiro uso; revise
 proprietários se for restaurar dados anteriores.
 

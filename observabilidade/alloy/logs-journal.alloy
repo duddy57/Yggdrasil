@@ -1,9 +1,3 @@
-// -----------------------------------------------------------------------------
-// Debian systemd journal, including Docker daemon logs
-// Query dockerd in Loki with:
-//   {source="journald", systemd_unit="docker.service"}
-// -----------------------------------------------------------------------------
-
 loki.relabel "journal" {
   forward_to = []
 
@@ -36,7 +30,7 @@ loki.source.journal "system" {
     job                    = "systemd-journal",
     source                 = "journald",
     host_name              = sys.env("HOST_NAME"),
-    deployment_environment = "enter_your_own_environment_label",
+    deployment_environment = sys.env("DEPLOYMENT_ENVIRONMENT"),
   }
   forward_to = [loki.write.default.receiver]
 }

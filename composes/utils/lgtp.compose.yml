@@ -52,7 +52,7 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - type: bind
-        source: ../../observabilidade/grafana/provisioning/datasources
+        source: ${OBSERVABILIDADE_CONFIG_DIR:-/srv/docker/config/observabilidade}/grafana/provisioning/datasources
         target: /etc/grafana/provisioning/datasources
         read_only: true
         bind:
@@ -82,7 +82,7 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--storage.tsdb.retention.time=15d"
+      - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-7d}"
       - "--web.enable-lifecycle"
       - "--web.enable-remote-write-receiver"
     ports:
@@ -93,7 +93,7 @@ services:
     volumes:
       - prometheus-data:/prometheus
       - type: bind
-        source: ../../observabilidade/prometheus/prometheus.yaml
+        source: ${OBSERVABILIDADE_CONFIG_DIR:-/srv/docker/config/observabilidade}/prometheus/prometheus.yaml
         target: /etc/prometheus/prometheus.yml
         read_only: true
         bind:
@@ -124,7 +124,7 @@ services:
     volumes:
       - loki-data:/loki
       - type: bind
-        source: ../../observabilidade/loki/loki-config.yaml
+        source: ${OBSERVABILIDADE_CONFIG_DIR:-/srv/docker/config/observabilidade}/loki/loki-config.yaml
         target: /etc/loki/local-config.yaml
         read_only: true
         bind:
@@ -150,7 +150,7 @@ services:
     volumes:
       - tempo-data:/var/tempo
       - type: bind
-        source: ../../observabilidade/tempo/tempo.yaml
+        source: ${OBSERVABILIDADE_CONFIG_DIR:-/srv/docker/config/observabilidade}/tempo/tempo.yaml
         target: /etc/tempo/tempo.yaml
         read_only: true
         bind:

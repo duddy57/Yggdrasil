@@ -1,0 +1,7 @@
+---
+- name: Preparar arquivos de configuração da observabilidade (LGTP) em Asgard
+  hosts: observabilidade
+  become: true
+  gather_facts: false
+  roles:
+    - observabilidade_config

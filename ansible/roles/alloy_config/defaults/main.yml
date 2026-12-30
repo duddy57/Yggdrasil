@@ -1,0 +1,16 @@
+---
+alloy_config_dir: /etc/alloy/conf.d
+alloy_config_data_dir: /var/lib/alloy/data
+
+alloy_config_base_files:
+  - outputs.alloy
+  - metrics-host.alloy
+  - metrics-cAdvisor.alloy
+  - logs-docker.alloy
+  - logs-journal.alloy
+  - logs-syslog.alloy
+
+alloy_config_extra_files: []
+
+alloy_config_legacy_managed_files:
+  - node-base.alloy

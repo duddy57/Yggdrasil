@@ -1,33 +1,45 @@
 ---
+- name: Definir lista de arquivos gerenciados do Alloy
+  ansible.builtin.set_fact:
+    alloy_config_desired_files: "{{ alloy_config_base_files + alloy_config_extra_files }}"
+    alloy_config_allowed_files: >-
+      {{ (alloy_config_base_files + alloy_config_extra_files + alloy_config_legacy_managed_files)
+         | unique | list }}
+
 - name: Verificar diretório de configuração existente do Alloy
   ansible.builtin.stat:
-    path: /etc/alloy/conf.d
-  register: alloy_config_dir
+    path: "{{ alloy_config_dir }}"
+  register: alloy_config_dir_stat
 
 - name: Localizar configurações Alloy já presentes
   ansible.builtin.find:
-    paths: /etc/alloy/conf.d
+    paths: "{{ alloy_config_dir }}"
     patterns: "*.alloy"
     hidden: true
     file_type: any
     recurse: false
   register: alloy_config_existing_configs
-  when: alloy_config_dir.stat.isdir | default(false)
+  when: alloy_config_dir_stat.stat.isdir | default(false)
 
-- name: Recusar configurações Alloy herdadas antes de copiar o perfil base
+- name: Recusar configurações Alloy desconhecidas antes de atualizar os perfis
   ansible.builtin.assert:
     that:
-      - alloy_config_legacy_configs | length == 0
+      - alloy_config_unknown_configs | length == 0
     fail_msg: >-
-      /etc/alloy/conf.d contém configurações Alloy herdadas:
-      {{ alloy_config_legacy_configs | join(', ') }}.
+      {{ alloy_config_dir }} contém configurações Alloy não gerenciadas:
+      {{ alloy_config_unknown_configs | join(', ') }}.
       Migre ou remova esses arquivos manualmente antes de executar este playbook;
-      nenhum arquivo existente será removido automaticamente.
+      nenhum arquivo desconhecido será removido automaticamente.
   vars:
-    alloy_config_legacy_configs: >-
+    alloy_config_allowed_paths: >-
+      {{ alloy_config_allowed_files
+         | map('regex_replace', '^', alloy_config_dir ~ '/')
+         | list }}
+    alloy_config_unknown_configs: >-
       {{ alloy_config_existing_configs.files | default([])
-         | rejectattr('path', 'equalto', '/etc/alloy/conf.d/node-base.alloy')
-         | map(attribute='path') | list }}
+         | map(attribute='path')
+         | reject('in', alloy_config_allowed_paths)
+         | list }}
 
 - name: Criar diretórios de configuração e dados do Alloy
   ansible.builtin.file:
@@ -37,15 +49,22 @@
     group: root
     mode: "{{ item.mode }}"
   loop:
-    - path: /etc/alloy/conf.d
+    - path: "{{ alloy_config_dir }}"
       mode: "0755"
-    - path: /var/lib/alloy/data
+    - path: "{{ alloy_config_data_dir }}"
       mode: "0755"
 
-- name: Copiar apenas o perfil base do Alloy do repositório
+- name: Remover configurações Alloy legadas substituídas pelo perfil modular
+  ansible.builtin.file:
+    path: "{{ alloy_config_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ alloy_config_legacy_managed_files | difference(alloy_config_desired_files) }}"
+
+- name: Copiar arquivos modulares do Alloy do repositório
   ansible.builtin.copy:
-    src: "{{ role_path }}/../../../observabilidade/alloy/node-base.alloy"
-    dest: /etc/alloy/conf.d/node-base.alloy
+    src: "{{ role_path }}/../../../observabilidade/alloy/{{ item }}"
+    dest: "{{ alloy_config_dir }}/{{ item }}"
     owner: root
     group: root
     mode: "0644"
+  loop: "{{ alloy_config_desired_files }}"

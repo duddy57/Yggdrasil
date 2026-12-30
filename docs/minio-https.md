@@ -60,6 +60,12 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   O Traefik mantém o alias `pocketid.sperium.net` em `finance_default` e
   `superplane_default` para evitar hairpin em chamadas OIDC server-to-server
   dentro de Asgard. Veja `docs/pocketid.md`.
+- Para o scrape de métricas do Traefik pelo Alloy em Asgard, `minio-https`
+  habilita `--entrypoints.metrics.address=:8082` e `--metrics.prometheus=true`
+  (sem publicar a porta `8082` no host) e conecta à rede externa
+  `alloy-asgard_default` com alias `traefik`. Suba a stack `alloy` em Asgard
+  antes do redeploy de `minio-https` se `alloy-asgard_default` ainda não
+  existir. Veja `ansible/docs/alloy.md`.
 - Crie token Cloudflare de escopo mínimo para a zona `sperium.net`: permissões
   **Zone:DNS:Edit** e **Zone:Zone:Read**, restritas à zona. Guarde o token
   somente como segredo Komodo, nunca no Git, logs ou comando compartilhado.
@@ -140,6 +146,12 @@ Rollback **apenas da rota `pocketid-web`**: remova o router e service
 `pocketid-web` do arquivo dinâmico e os aliases `pocketid.sperium.net` de
 `composes/core/minio-https.compose.yml`. Em seguida, faça redeploy de
 `minio-https` via Git no Komodo e remova o registro A `pocketid.sperium.net`.
+
+Rollback **apenas da coleta de métricas do Traefik**: remova as flags
+`--entrypoints.metrics.*` e `--metrics.prometheus.*` e a rede externa `alloy`
+de `composes/core/minio-https.compose.yml` (e `metrics-traefik.alloy` em
+`ansible/inventory/host_vars/asgard.yml`), depois faça redeploy de
+`minio-https`.
 
 Rollback **do proxy inteiro** (também interrompe a API S3): pare/remova
 **somente** a stack `minio-https` no Komodo, sem remover

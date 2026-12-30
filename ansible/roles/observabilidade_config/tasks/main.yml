@@ -1,0 +1,32 @@
+---
+- name: Validar caminho raiz de configuração da observabilidade
+  ansible.builtin.assert:
+    that:
+      - observabilidade_config_root | length > 0
+      - observabilidade_config_root is match('^/')
+      - "'..' not in observabilidade_config_root.split('/')"
+    fail_msg: observabilidade_config_root deve ser um caminho absoluto não vazio e sem componentes ..
+
+- name: Criar diretórios de configuração da observabilidade
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ observabilidade_config_directories }}"
+
+- name: Remover arquivos de configuração legados da observabilidade
+  ansible.builtin.file:
+    path: "{{ observabilidade_config_root }}/{{ item }}"
+    state: absent
+  loop: "{{ observabilidade_config_legacy_files }}"
+
+- name: Copiar arquivos de configuração da observabilidade do repositório
+  ansible.builtin.copy:
+    src: "{{ observabilidade_config_source_root }}/{{ item.src }}"
+    dest: "{{ observabilidade_config_root }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ observabilidade_config_files }}"

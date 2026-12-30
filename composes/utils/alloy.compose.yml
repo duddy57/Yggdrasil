@@ -13,6 +13,9 @@ services:
       - /etc/alloy/conf.d
     environment:
       HOST_NAME: ${HOST_NAME:?HOST_NAME is required}
+      ALLOY_NAME: ${ALLOY_NAME:-alloy-${HOST_NAME:?HOST_NAME is required}}
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-homelab}
+      SITE: ${SITE:-yggdrasil}
       PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:?PROMETHEUS_REMOTE_WRITE_URL is required}
       LOKI_PUSH_URL: ${LOKI_PUSH_URL:?LOKI_PUSH_URL is required}
     volumes:
@@ -21,6 +24,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /:/rootfs:ro
       - /run:/run:ro
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
     logging:

@@ -18,7 +18,9 @@ O endpoint privado em `inventory/group_vars/periphery.yml` aponta para
 de executar; o arquivo herdado em `inventory/policy_examples/periphery.yml`
 **não** é `group_vars` ativo. Instalações novas fazem conexão outbound ao Core
 e vinculam o listener local a `127.0.0.1`, sem publicar 8120. Configurações
-antigas não são reescritas silenciosamente. Para atualizar os servidores:
+antigas não são reescritas silenciosamente. A operação `configure` atualiza
+o endpoint e restringe `bind_ip` a `127.0.0.1`, preservando a identidade
+existente; ela reinicia somente o Periphery se houver mudança:
 
 ```bash
 uv run ansible-playbook playbooks/periphery.yml -e periphery_operation=configure

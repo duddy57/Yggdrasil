@@ -1,0 +1,26 @@
+---
+observabilidade_config_root: "{{ docker_root | default('/srv/docker') }}/config/observabilidade"
+observabilidade_config_source_root: "{{ role_path }}/../../../observabilidade"
+
+observabilidade_config_directories:
+  - "{{ docker_root | default('/srv/docker') }}/config"
+  - "{{ observabilidade_config_root }}"
+  - "{{ observabilidade_config_root }}/prometheus"
+  - "{{ observabilidade_config_root }}/loki"
+  - "{{ observabilidade_config_root }}/tempo"
+  - "{{ observabilidade_config_root }}/grafana"
+  - "{{ observabilidade_config_root }}/grafana/provisioning"
+  - "{{ observabilidade_config_root }}/grafana/provisioning/datasources"
+
+observabilidade_config_files:
+  - src: prometheus/prometheus.yaml
+    dest: prometheus/prometheus.yaml
+  - src: loki/loki-config.yaml
+    dest: loki/loki-config.yaml
+  - src: tempo/tempo.yaml
+    dest: tempo/tempo.yaml
+  - src: grafana/datasources.yml
+    dest: grafana/provisioning/datasources/datasources.yml
+
+observabilidade_config_legacy_files:
+  - grafana/provisioning/datasources/prometheus.yml

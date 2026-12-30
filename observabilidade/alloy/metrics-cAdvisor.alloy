@@ -35,6 +35,6 @@ prometheus.relabel "infrastructure" {
 
   rule {
     target_label = "deployment_environment"
-    replacement  = "enter_your_own_environment_label"
+    replacement  = sys.env("DEPLOYMENT_ENVIRONMENT")
   }
 }
