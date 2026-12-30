@@ -16,8 +16,8 @@ validar o acesso privado a cada nó.
   - `logs-docker.alloy` (logs de containers Docker, com drop `older_than = 24h`)
   - `logs-journal.alloy` (logs do `systemd-journald`, exige mounts `/run`,
     `/var/log/journal` e `/etc/machine-id` em somente leitura)
-  - `logs-syslog.alloy` (listeners internos `1514` RFC3164 e `1515` raw em
-    TCP/UDP; nenhuma porta é publicada no host por padrão)
+  - `logs-syslog.alloy` (listener interno `1514` RFC3164 em TCP/UDP; nenhuma
+    porta é publicada no host por padrão)
 - **Apenas `asgard` (`alloy_config_extra_files`):**
   - `metrics-traefik.alloy` (scrape de `traefik:8082/metrics` na rede externa
     `alloy-asgard_default` configurada em `composes/core/minio-https.compose.yml`)
