@@ -38,17 +38,14 @@ services:
     user: "472:472"
     environment:
       TZ: America/Sao_Paulo
+      GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN:-grafana.sperium.net}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://grafana.sperium.net}
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_METRICS_ENABLED: "false"
-    ports:
-      - host_ip: ${ASGARD_NETBIRD_IP:?Set ASGARD_NETBIRD_IP to Asgard's NetBird address}
-        target: 3000
-        published: "3000"
-        protocol: tcp
     volumes:
       - grafana-data:/var/lib/grafana
       - type: bind

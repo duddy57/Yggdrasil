@@ -11,8 +11,9 @@ e o firewall não são configurados por este guia.
    O README informa capacidade **total**, não RAM/disco livres. Reserve espaço
    para Mongo, Prometheus, Loki, Tempo, Grafana e seus volumes.
 2. Confirme que a ACL NetBird permite apenas os peers/usuários necessários
-   chegarem às portas privadas: Komodo `9120`, Grafana `3000`, Prometheus
-   `9090` e Loki `3100`. Mongo e Tempo não publicam portas no host.
+   chegarem às portas privadas: Komodo `9120`, HTTPS privado `443` (Grafana via
+   `https://grafana.sperium.net`), Prometheus `9090` e Loki `3100`. Grafana
+   (`3000`), Mongo e Tempo não publicam portas no host.
 3. Os diretórios/arquivos e volumes persistentes devem estar em Asgard.
    Compose cria volumes nomeados para Mongo, chaves/backup Komodo e dados
    LGTP. **Volumes Docker não são backup R2**: planeje exportação, retenção
@@ -66,8 +67,10 @@ proprietários se for restaurar dados anteriores.
 
 Preencha `composes/utils/lgtp.env` a partir de `lgtp.env.example` em Asgard:
 `ASGARD_NETBIRD_IP`, `GRAFANA_ADMIN_USER` e `GRAFANA_ADMIN_PASSWORD`.
-Grafana publica `3000`, Prometheus `9090` e Loki `3100` **apenas** no IP
-NetBird. Tempo atende Grafana dentro da rede Docker; os receivers OTLP
+Grafana fica atrás do Traefik (`minio-https`) em `https://grafana.sperium.net`
+(rede `observabilidade_monitoring`, sem publicar a porta `3000` no host;
+configurável via `GRAFANA_DOMAIN` e `GRAFANA_ROOT_URL`). Prometheus publica
+`9090` e Loki `3100` **apenas** no IP NetBird. Tempo atende Grafana dentro da rede Docker; os receivers OTLP
 continuam internos, sem portas publicadas. Prometheus já inicia com
 `--web.enable-remote-write-receiver`; o scrape DNS legado do Swarm foi
 removido. As imagens `latest` de Prometheus/Loki/Tempo devem ser fixadas

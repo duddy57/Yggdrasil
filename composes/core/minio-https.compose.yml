@@ -35,6 +35,10 @@ services:
       alloy:
         aliases:
           - traefik
+      observabilidade:
+        aliases:
+          - grafana.sperium.net
+          - pocketid.sperium.net
     volumes:
       - ./minio-https.dynamic.yml:/etc/traefik/minio-https.dynamic.yml:ro
       - acme-data:/acme
@@ -59,6 +63,9 @@ networks:
   alloy:
     external: true
     name: alloy-asgard_default
+  observabilidade:
+    external: true
+    name: observabilidade_monitoring
 
 volumes:
   acme-data:

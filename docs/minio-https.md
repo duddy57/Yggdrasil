@@ -7,7 +7,9 @@ Docker, provedor Docker, dashboard ou regra curinga), roteando
 `minio_default`, `https://finance.sperium.net` para `http://finance-web:7002`
 na rede Docker externa `finance_default` (OpenMonetis no próprio Asgard),
 `https://superplane.sperium.net` para `http://superplane-app:8000` na rede
-Docker externa `superplane_default` (SuperPlane no próprio Asgard) e
+Docker externa `superplane_default` (SuperPlane no próprio Asgard),
+`https://grafana.sperium.net` para `http://grafana:3000` na rede Docker
+externa `observabilidade_monitoring` (Grafana no próprio Asgard) e
 `https://pocketid.sperium.net` para `http://100.125.60.154:1411` (Pocket ID
 v3 no Muspelheim via NetBird).
 Publica somente `100.125.232.245:443` (NetBird); a porta
@@ -52,6 +54,13 @@ por este proxy; não altere a stack MinIO por causa deste procedimento.
   redeploy de `minio-https` para criar a rede externa `superplane_default` com
   o alias `superplane-app`. Na rede `superplane_default`, o Traefik declara o
   alias `superplane.sperium.net`. Veja `docs/superplane.md`.
+- Para a rota do Grafana, crie A `grafana.sperium.net` → `100.125.232.245`
+  em **DNS only** (ou DNS privado equivalente). Suba a stack `observabilidade`
+  (`composes/utils/lgtp.compose.yml`) em Asgard **antes** do redeploy de
+  `minio-https` para garantir a rede externa `observabilidade_monitoring`. O
+  Traefik declara os aliases `grafana.sperium.net` e `pocketid.sperium.net`
+  nessa rede para evitar hairpin (ex.: futuro OIDC com Pocket ID). A porta
+  `3000` não é mais publicada no host. Veja `ansible/docs/servicos-centrais.md`.
 - Para a rota do Pocket ID, crie A `pocketid.sperium.net` →
   `100.125.232.245` em **DNS only** (ou DNS privado equivalente). O Pocket ID
   v3 roda no **Muspelheim** com SQLite (`composes/core/pocketid.compose.yml`):
@@ -146,6 +155,13 @@ Rollback **apenas da rota `pocketid-web`**: remova o router e service
 `pocketid-web` do arquivo dinâmico e os aliases `pocketid.sperium.net` de
 `composes/core/minio-https.compose.yml`. Em seguida, faça redeploy de
 `minio-https` via Git no Komodo e remova o registro A `pocketid.sperium.net`.
+
+Rollback **apenas da rota `grafana`**: remova o router e service `grafana`
+do arquivo dinâmico e, caso a stack `observabilidade` (rede
+`observabilidade_monitoring`) também seja removida, remova a rede externa
+`observabilidade` de `composes/core/minio-https.compose.yml` para não impedir
+a recriação do proxy. Em seguida, faça redeploy de `minio-https` via Git no
+Komodo e remova o registro A `grafana.sperium.net`.
 
 Rollback **apenas da coleta de métricas do Traefik**: remova as flags
 `--entrypoints.metrics.*` e `--metrics.prometheus.*` e a rede externa `alloy`
